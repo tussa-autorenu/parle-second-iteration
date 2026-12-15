@@ -1,0 +1,24 @@
+:root{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f5f3f6;color:#1d0633;font-size:15px;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
+.sidebar{background:#fff;border-right:1px solid #e8e3ea;display:flex;flex-direction:column;padding:32px 20px;gap:7px}
+.logo{width:112px;height:auto;margin:0 0 35px 10px}
+.section-label{color:#706979;font-size:11px;letter-spacing:.09em;text-transform:uppercase;margin:0 10px 8px;font-weight:650}
+.nav-selected,.nav-muted{padding:11px 14px;border-radius:9px;font-weight:550}.nav-selected{background:#f3e8fd;color:#731dbd}.nav-muted{color:#76707c}
+.sidebar-footer{color:#76707c;font-size:12px;margin:auto 10px 0;padding-top:32px}
+main{max-width:1240px;width:100%;padding:36px 44px 50px;margin:auto;align-self:start}
+.topline,.vehicle-top,.section-heading,.connection{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.topline{color:#76707c;font-size:13px;margin-bottom:36px}
+.pill{background:#f2edf7;color:#614179;border:1px solid #e8dff2;padding:5px 10px;border-radius:20px;font-size:11px;font-weight:650;white-space:nowrap}
+h1,h2,h3,p{margin:0}h1{font-size:36px;letter-spacing:-.045em;line-height:1.18}h2{font-size:21px;letter-spacing:-.027em}h3{font-size:18px;letter-spacing:-.023em}header p,.section-heading p,.connection p{color:#76707c;margin-top:7px;font-size:14px;line-height:1.5}
+.notice{background:#f5eaff;border:1px solid #e4cef9;border-radius:12px;padding:13px 16px;line-height:1.6;font-size:13px;color:#57327c;margin:23px 0}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:24px 0 37px}
+.summary article,.vehicle,.connection{background:white;border:1px solid #e8e3ea;border-radius:15px;padding:18px}
+.summary p{font-size:12px;color:#76707c;font-weight:600}.summary strong{display:block;font-size:28px;margin:6px 0}.summary span{font-size:12px;color:#76707c}
+.section-heading{margin-bottom:16px}.muted{color:#76707c;font-size:12px}
+.fleet-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.vehicle img{width:100%;height:145px;object-fit:contain;margin:19px 0;display:block}
+.vehicle-details{display:grid;grid-template-columns:1fr 1fr;gap:10px;border-top:1px solid #eeeaf0;padding:14px 0}.vehicle-details span{display:block;font-size:11px;color:#76707c;margin-bottom:6px}.vehicle-details strong{font-size:14px}
+.disabled{background:#f3f1f5;color:#6a6470;font-size:12px;padding:11px;border-radius:8px;text-align:center;font-weight:550}
+.connection{margin-top:22px;padding:22px}
+@media(max-width:960px){body{grid-template-columns:180px minmax(0,1fr)}main{padding:25px}.fleet-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:650px){body{display:block}.sidebar{flex-direction:row;align-items:center;justify-content:space-between;padding:16px 20px}.logo{width:90px;margin:0}.sidebar-footer{margin:0;padding:0}.nav-selected,.nav-muted,.section-label{display:none}main{padding:23px 16px}.topline{margin-bottom:24px}h1{font-size:30px}.summary{gap:8px}.summary article{padding:12px}.summary span{font-size:10px}.fleet-grid{grid-template-columns:1fr}.vehicle img{height:170px}.section-heading,.connection{align-items:flex-start}.section-heading .muted{display:none}}
