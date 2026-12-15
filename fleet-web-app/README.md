@@ -1,7 +1,13 @@
-# Parle fleet dashboard — interactive offline simulation
+# Parle isolated Tesla test dashboard
 
-This is a browser-only product demo using fictional vehicles and in-memory state. The familiar dashboard, vehicle controls, fleet selection, temporary access, and sample ride booking can be explored without creating an account. Reloading resets the workspace.
+Owner-only test version of the original fleet dashboard. Uses the verified Supabase user session for each backend call. Only vehicles returned by the owner's linked Tesla account and explicitly approved by the backend can be displayed or controlled. Guest access, rentals, sharing, and public fleet publishing remain disabled.
 
-Run the build with `npm run build` or test with `npm test`. For a local preview, serve the `dist/` directory with any static HTTP server. No credentials, live integrations, database, APIs or real customer information are used. The browser's Content Security Policy also blocks network connections. The retired backend remains separate and non-operational.
+Deploy a separate preview/test project from the `secure-test` branch, root directory `fleet-web-app`, Next.js framework. Build `npm ci && npm run build`. Set:
 
-For Vercel: use the `fleet-web-app` directory as the project root, Other as the framework, `npm run build` as the build command and `dist` as the output directory. No environment variables are needed.
+- `NEXT_PUBLIC_API_BASE_URL`: dedicated secure App Runner service HTTPS origin
+- `NEXT_PUBLIC_SUPABASE_URL`: isolated Supabase Auth project URL
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`: that project's publishable/anon key, not a service-role key
+
+The browser does not need any custom backend shared API key, Tesla client secret, Tesla token, database password or private signing key. Do not restore these to frontend env vars. Restrict access to invited owner test users and use the exact web origin as the backend's FRONTEND_URL. See ../parle-second-iteration/README.md for full deployment gates.
+
+Use Connect Tesla after signing in. The consent flow returns to the same verified session and performs completion via an authenticated request. Commands are real; confirm with the owner present and car parked safely. Disconnect and revoke the Tesla grant when finished.
