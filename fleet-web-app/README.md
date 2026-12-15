@@ -11,3 +11,5 @@ Deploy a separate preview/test project from the `secure-test` branch, root direc
 The browser does not need any custom backend shared API key, Tesla client secret, Tesla token, database password or private signing key. Do not restore these to frontend env vars. Restrict access to invited owner test users and use the exact web origin as the backend's FRONTEND_URL. See ../parle-second-iteration/README.md for full deployment gates.
 
 Use Connect Tesla after signing in. The consent flow returns to the same verified session and performs completion via an authenticated request. Commands are real; confirm with the owner present and car parked safely. Disconnect and revoke the Tesla grant when finished.
+
+For Vercel, select the Next.js framework, use `fleet-web-app` as the root directory, and deploy `secure-test` as a preview branch rather than redeploying a retired static-demo commit.
