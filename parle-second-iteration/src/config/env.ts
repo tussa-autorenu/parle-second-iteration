@@ -22,7 +22,12 @@ const Env = z.object({
   PARLE_TEST_ALLOWED_USER_IDS: z.string().default(""),
   PARLE_TEST_ALLOWED_VINS: z.string().default(""),
 });
-const env = Env.parse(process.env);
+const parsed = Env.safeParse(process.env);
+if (!parsed.success) {
+  // Configuration diagnostics only contain setting names, never values.
+  throw new Error("Invalid or missing environment settings: " + parsed.error.issues.map(issue => issue.path.join(".")).join(", "));
+}
+const env = parsed.data;
 const csv = (value: string) => new Set(value.split(",").map(v => v.trim()).filter(Boolean));
 export const config = {
   port: Number(env.PORT), nodeEnv: env.NODE_ENV, logLevel: env.LOG_LEVEL,
@@ -39,19 +44,34 @@ export const config = {
 };
 export function validateTestDeployment() {
   if (config.nodeEnv !== "production") return;
-  if (!config.supabaseUrl || !config.supabaseAnonKey || !config.frontendUrl ||
-      !config.allowedUsers.size || !config.allowedVins.size ||
-      !process.env.TESLA_CLIENT_ID || !process.env.TESLA_CLIENT_SECRET ||
-      !process.env.TESLA_AUTH_URL || !process.env.TESLA_TOKEN_URL || !process.env.TESLA_REDIRECT_URI) {
-    throw Error("Secure test configuration incomplete: auth, Tesla OAuth, frontend and explicit user/VIN allowlists are required.");
-  }
+  const missing = [
+    ["SUPABASE_URL", config.supabaseUrl],
+    ["SUPABASE_ANON_KEY", config.supabaseAnonKey],
+    ["FRONTEND_URL (or WEB_APP_DEEP_LINK)", config.frontendUrl],
+    ["PARLE_TEST_ALLOWED_USER_IDS", config.allowedUsers.size],
+    ["PARLE_TEST_ALLOWED_VINS", config.allowedVins.size],
+    ["TESLA_CLIENT_ID", process.env.TESLA_CLIENT_ID],
+    ["TESLA_CLIENT_SECRET", process.env.TESLA_CLIENT_SECRET],
+    ["TESLA_AUTH_URL", process.env.TESLA_AUTH_URL],
+    ["TESLA_TOKEN_URL", process.env.TESLA_TOKEN_URL],
+    ["TESLA_REDIRECT_URI", process.env.TESLA_REDIRECT_URI],
+  ].filter(([, value]) => !value).map(([name]) => name);
+  if (missing.length) throw Error("Missing runtime settings: " + missing.join(", "));
   tokenEncryptionKey();
-  for (const endpoint of [config.supabaseUrl, config.frontendUrl, config.teslaBaseUrl,
-    config.teslaCommandProxyUrl, process.env.TESLA_AUTH_URL, process.env.TESLA_TOKEN_URL, process.env.TESLA_REDIRECT_URI]) {
-    if (endpoint && (new URL(endpoint).protocol !== "https:" || new URL(endpoint).username || new URL(endpoint).password)) throw Error("Secure test endpoints require HTTPS and cannot contain credentials.");
+  const endpoints = [
+    ["SUPABASE_URL", config.supabaseUrl], ["FRONTEND_URL (or WEB_APP_DEEP_LINK)", config.frontendUrl],
+    ["TESLA_BASE_URL", config.teslaBaseUrl], ["TESLA_COMMAND_PROXY_URL", config.teslaCommandProxyUrl],
+    ["TESLA_AUTH_URL", process.env.TESLA_AUTH_URL], ["TESLA_TOKEN_URL", process.env.TESLA_TOKEN_URL],
+    ["TESLA_REDIRECT_URI", process.env.TESLA_REDIRECT_URI],
+  ];
+  for (const [name, endpoint] of endpoints) {
+    if (!endpoint) continue;
+    let url: URL;
+    try { url = new URL(endpoint); } catch { throw Error(name + " must be a valid HTTPS URL."); }
+    if (url.protocol !== "https:" || url.username || url.password) throw Error(name + " must use HTTPS without embedded credentials.");
   }
   const fleet = new URL(config.teslaBaseUrl);
-  if (!/^fleet-api\.prd\.(na|eu|cn)\.vn\.cloud\.tesla\.com$/.test(fleet.hostname)) throw Error("Use an official regional Fleet API host.");
-  if (new URL(process.env.TESLA_AUTH_URL!).hostname !== "auth.tesla.com" ||
-      new URL(process.env.TESLA_TOKEN_URL!).hostname !== "fleet-auth.prd.vn.cloud.tesla.com") throw Error("Use official Tesla OAuth endpoints.");
+  if (!/^fleet-api\.prd\.(na|eu|cn)\.vn\.cloud\.tesla\.com$/.test(fleet.hostname)) throw Error("TESLA_BASE_URL must use an official regional Fleet API host.");
+  if (new URL(process.env.TESLA_AUTH_URL!).hostname !== "auth.tesla.com") throw Error("TESLA_AUTH_URL must use auth.tesla.com.");
+  if (new URL(process.env.TESLA_TOKEN_URL!).hostname !== "fleet-auth.prd.vn.cloud.tesla.com") throw Error("TESLA_TOKEN_URL must use fleet-auth.prd.vn.cloud.tesla.com.");
 }
