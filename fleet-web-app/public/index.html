@@ -3,41 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'none'">
-  <title>Parle · Fleet demo</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'none'; worker-src 'none'">
+  <title>Parle — Fleet dashboard demo</title>
   <link rel="stylesheet" href="styles.css">
+  <script type="module" src="demo-app.js"></script>
 </head>
 <body>
-  <aside class="sidebar">
-    <img class="logo" src="assets/Parle_Logo.svg" alt="Parle">
-    <p class="section-label">Workspace</p>
-    <div class="nav-selected">Overview</div>
-    <div class="nav-muted">Fleet</div>
-    <div class="nav-muted">Access</div>
-    <div class="nav-muted">Book a ride</div>
-    <p class="sidebar-footer">Archived preview</p>
-  </aside>
-  <main>
-    <div class="topline"><span>Fleet management</span><span class="pill">Demo only</span></div>
-    <header>
-      <h1>Fleet overview</h1>
-      <p>A static preview of the former Parle dashboard.</p>
-    </header>
-    <div class="notice"><strong>Non-operational demonstration.</strong> All vehicles and statuses shown below are fictional. Account linking and remote vehicle controls are disabled.</div>
-    <section class="summary" aria-label="Sample fleet summary">
-      <article><p>Example vehicles</p><strong>3</strong><span>Sample inventory</span></article>
-      <article><p>Live connections</p><strong>0</strong><span>Not connected</span></article>
-      <article><p>Active access</p><strong>0</strong><span>Disabled</span></article>
-    </section>
-    <section aria-labelledby="fleet-title">
-      <div class="section-heading"><div><h2 id="fleet-title">Sample fleet</h2><p>Illustrative vehicle cards</p></div><span class="muted">Read-only preview</span></div>
-      <div class="fleet-grid">
-        <article class="vehicle"><div class="vehicle-top"><h3>Model 3</h3><span class="pill">Sample</span></div><img src="assets/vehicle_white_leftfacing@2x.png" alt="Illustration of a white Tesla"><div class="vehicle-details"><div><span>Battery (example)</span><strong>78%</strong></div><div><span>Access</span><strong>Disabled</strong></div></div><p class="disabled">Vehicle controls unavailable</p></article>
-        <article class="vehicle"><div class="vehicle-top"><h3>Model Y</h3><span class="pill">Sample</span></div><img src="assets/vehicle_black_leftfacing@2x.png" alt="Illustration of a black Tesla"><div class="vehicle-details"><div><span>Battery (example)</span><strong>64%</strong></div><div><span>Access</span><strong>Disabled</strong></div></div><p class="disabled">Vehicle controls unavailable</p></article>
-        <article class="vehicle"><div class="vehicle-top"><h3>Model 3</h3><span class="pill">Sample</span></div><img src="assets/vehicle_red_leftfacing@2x.png" alt="Illustration of a red Tesla"><div class="vehicle-details"><div><span>Battery (example)</span><strong>92%</strong></div><div><span>Access</span><strong>Disabled</strong></div></div><p class="disabled">Vehicle controls unavailable</p></article>
-      </div>
-    </section>
-    <section class="connection"><div><h2>Account connection</h2><p>Tesla account linking is not available in this demonstration.</p></div><span class="pill">Disabled</span></section>
-  </main>
+  <div id="app"></div>
+  <noscript>This interactive demo needs JavaScript. No account, external connection, or actual vehicle is required.</noscript>
 </body>
 </html>
