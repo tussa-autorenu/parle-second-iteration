@@ -1,50 +1,20 @@
-# Welcome to your Expo app 👋
+# Parle — archived demonstration
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+This repository is a **non-operational product demonstration**. It no longer contains an active vehicle-control integration, live account linking, rental or share-code implementation, user authentication, database access, or real customer data in the current source tree.
 
-## Get started
+- `fleet-web-app/` — static, script-free dashboard preview using fictional sample vehicles and local artwork. No credentials, network integrations, collection of user information, or working vehicle controls.
+- `parle-second-iteration/` — retirement stub for the former API. Every request returns HTTP 410 Gone except the health check, which identifies the service as demo-only and disabled. It cannot run vehicle commands or issue OAuth redirects.
 
-1. Install dependencies
+## Run locally
 
-   ```bash
-   npm install
-   ```
+Open `fleet-web-app/public/index.html` in a browser to view the preview. The static dashboard can also be built with `npm run build` from `fleet-web-app/`; the output is `dist/`.
 
-2. Start the app
+From `parle-second-iteration/`, run `npm test` to verify the retirement stub or `npm start` to start it. No Tesla or Supabase credentials are required or accepted.
 
-   ```bash
-   npx expo start
-   ```
+## Security and operational retirement
 
-In the output, you'll find options to open the app in a
+The retired source tree is not suitable for live vehicle operations. Previous commits, published mobile builds, existing browser bundles, and separately deployed services may still contain or run the former implementation; replacing the repository does not revoke credentials or stop those deployments.
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+Operators must take the old API and any command proxy offline or deploy the retirement stub, remove old builds from distribution, revoke both old service API keys, and invalidate pending OAuth sessions and any unneeded Tesla grants. Do not re-enable the former API without a new security review.
 
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
-```
-
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+The demo has no live functionality; all displayed example data is fictional.
