@@ -23,7 +23,7 @@ export const authPlugin: FastifyPluginAsync = fp(async (app) => {
     req.requestId = randomUUID();
     if (isPublic(req)) return;
     const { userId, sessionId } = await verifySupabaseAccessToken(extractBearerToken(req.headers.authorization));
-    if (!config.allowedUsers.has(userId)) {
+    if (config.allowedUsers.size > 0 && !config.allowedUsers.has(userId)) {
       throw new ApiError(403, "access_denied", "This user is not authorized for the isolated vehicle test.");
     }
     req.triggeredBy = userId;

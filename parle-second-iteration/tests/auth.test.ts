@@ -1,7 +1,7 @@
 import { describe,it,expect,vi,beforeAll,afterAll,beforeEach } from "vitest";
 import type { FastifyInstance } from "fastify";
 const mock=vi.hoisted(()=>({
- authGet:vi.fn(), post:vi.fn(), inventory:vi.fn(), token:vi.fn(),
+ authGet:vi.fn(), ownerGet:vi.fn(), post:vi.fn(), inventory:vi.fn(), token:vi.fn(),
  sessionCreate:vi.fn(), sessionFind:vi.fn(), sessionDelete:vi.fn(), accountUpsert:vi.fn(),
  accountDelete:vi.fn(), vehicleFind:vi.fn(), vehicleCreate:vi.fn(), logFind:vi.fn(), runCommand:vi.fn(),
 }));
@@ -24,14 +24,16 @@ function auth(userId=A,sessionId=S){return {authorization:"Bearer "+jwt(userId,s
 let app:FastifyInstance;
 let stateRows=new Map<string,any>();
 beforeAll(async()=>{
- Object.assign(process.env,{PARLE_TOKEN_ENCRYPTION_KEY:Buffer.alloc(32,42).toString("base64"),NODE_ENV:"test",LOG_LEVEL:"silent",DATABASE_URL:"postgresql://test:test@localhost:5432/test",TESLA_BASE_URL:"https://fleet-api.prd.na.vn.cloud.tesla.com",SUPABASE_URL:"https://test.supabase.co",SUPABASE_ANON_KEY:"test-anon",
- FRONTEND_URL:"https://test.example.com",PARLE_TEST_ALLOWED_USER_IDS:A+","+B,PARLE_TEST_ALLOWED_VINS:VIN,TESLA_AUTH_URL:"https://auth.tesla.com/oauth2/v3/authorize",TESLA_TOKEN_URL:"https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token",TESLA_CLIENT_ID:"test",TESLA_CLIENT_SECRET:"test-secret",TESLA_REDIRECT_URI:"https://backend.example.com/auth/tesla/callback"});
+ Object.assign(process.env,{PARLE_TOKEN_ENCRYPTION_KEY:Buffer.alloc(32,42).toString("base64"),NODE_ENV:"production",LOG_LEVEL:"silent",DATABASE_URL:"postgresql://test:test@localhost:5432/test",TESLA_BASE_URL:"https://fleet-api.prd.na.vn.cloud.tesla.com",SUPABASE_URL:"https://test.supabase.co",SUPABASE_ANON_KEY:"test-anon",
+ FRONTEND_URL:"https://test.example.com",PARLE_TEST_ALLOWED_USER_IDS:"",PARLE_TEST_ALLOWED_VINS:"",TESLA_AUTH_URL:"https://auth.tesla.com/oauth2/v3/authorize",TESLA_TOKEN_URL:"https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token",TESLA_CLIENT_ID:"test",TESLA_CLIENT_SECRET:"test-secret",TESLA_REDIRECT_URI:"https://backend.example.com/auth/tesla/callback"});
  app=await (await import("../src/app.js")).buildApp(); await app.ready();
 });
 afterAll(async()=>{await app.close()});
 beforeEach(()=>{
  vi.clearAllMocks(); stateRows=new Map();
- mock.authGet.mockImplementation(async(_url,opts)=>{
+ mock.ownerGet.mockResolvedValue({status:200});
+ mock.authGet.mockImplementation(async(url,opts)=>{
+   if (url.endsWith("/drivers")) return mock.ownerGet(url,opts);
    const t=opts.headers.Authorization.split(" ")[1];
    return {data:{id:JSON.parse(Buffer.from(t.split(".")[1],"base64url").toString()).sub}};
  });
@@ -53,13 +55,28 @@ describe("secure owner test routes",()=>{
    expect(mock.post).not.toHaveBeenCalled();
  });
  it("health remains public",async()=>expect((await app.inject("/healthz")).statusCode).toBe(200));
- it("denies non-invited verified user",async()=>expect((await app.inject({url:"/vehicles",headers:auth(C)})).statusCode).toBe(403));
- it("forged header is ignored and unapproved VIN excluded",async()=>{
+ it("accepts a verified user without a configured tester list",async()=>{
+   const r=await app.inject({url:"/vehicles",headers:auth(C)});
+   expect(r.statusCode).toBe(200);
+   expect(mock.token).toHaveBeenCalledWith(C);
+ });
+ it("still enforces an explicitly configured optional restriction",async()=>{
+   const {config}=await import("../src/config/env.js");
+   config.allowedUsers.add(A);config.allowedVins.add(VIN);
+   try {
+     expect((await app.inject({url:"/vehicles",headers:auth(C)})).statusCode).toBe(403);
+     expect((await app.inject({url:"/vehicles",headers:auth(A)})).json().data.map((v:any)=>v.id)).toEqual(["123"]);
+     expect((await app.inject({url:"/vehicles/456",headers:auth(A)})).statusCode).toBe(403);
+   } finally {config.allowedUsers.clear();config.allowedVins.clear();}
+ });
+ it("forged header is ignored and malformed vehicle identities excluded",async()=>{
+   mock.inventory.mockResolvedValueOnce([{id:"123",vin:VIN},{id:"456",vin:OTHER},{id:"789",vin:"invalid"},{id:"invalid",vin:VIN}]);
    const r=await app.inject({url:"/vehicles",headers:{...auth(A),"x-triggered-by":B}});
-   expect(r.statusCode).toBe(200);expect(r.json().data.map((v:any)=>v.id)).toEqual(["123"]);
+   expect(r.statusCode).toBe(200);expect(r.json().data.map((v:any)=>v.id)).toEqual(["123","456"]);
    expect(mock.token).toHaveBeenCalledWith(A);
  });
- it("denies unapproved VIN and non-inventory id",async()=>{
+ it("denies malformed VIN and non-inventory id",async()=>{
+   mock.inventory.mockResolvedValue([{id:"123",vin:VIN},{id:"456",vin:"invalid"}]);
    for(const id of ["456","789"])expect((await app.inject({url:"/vehicles/"+id,headers:auth()})).statusCode).toBe(403);
    expect((await app.inject({method:"POST",url:"/vehicles/456/unlock",headers:auth()})).statusCode).toBe(403);
    expect(mock.runCommand).not.toHaveBeenCalled();
@@ -69,9 +86,35 @@ describe("secure owner test routes",()=>{
    expect((await app.inject({method:"POST",url:"/vehicles/123/unlock",headers:auth()})).statusCode).toBe(502);
    expect(mock.runCommand).not.toHaveBeenCalled();
  });
- it("scopes logs to the verified user and approved vehicle",async()=>{
+ it("denies a vehicle listed only in another user's inventory, even with a spoofed header",async()=>{
+   mock.token.mockImplementation(async(userId)=>({ok:true,accessToken:userId===A?"token-a":"token-b",expiresAt:new Date(Date.now()+10000),refreshed:false}));
+   mock.inventory.mockImplementation(async(token)=>token==="token-a"?[{id:"123",vin:VIN}]:[{id:"456",vin:OTHER}]);
+   for (const [method,url] of [["GET","/vehicles/456"],["GET","/vehicles/456/status"],["GET","/logs/commands?vehicleId=456"],["POST","/vehicles/456/unlock"]]) {
+     expect((await app.inject({method:method as "GET"|"POST",url,headers:{...auth(A),"x-triggered-by":B}})).statusCode).toBe(403);
+   }
+   expect(mock.runCommand).not.toHaveBeenCalled();
+   expect(mock.ownerGet).not.toHaveBeenCalled();
+ });
+ it.each([401,403,404,429,503])("denies physical command when Tesla owner check returns %s",async(status)=>{
+   mock.ownerGet.mockResolvedValueOnce({status});
+   expect((await app.inject({method:"POST",url:"/vehicles/123/unlock",headers:auth()})).statusCode).toBe(status===401||status===403||status===404?403:502);
+   expect(mock.runCommand).not.toHaveBeenCalled();
+ });
+ it("denies commands when owner check is unavailable",async()=>{
+   mock.ownerGet.mockRejectedValueOnce(new Error("offline"));
+   expect((await app.inject({method:"POST",url:"/vehicles/123/unlock",headers:auth()})).statusCode).toBe(502);
+   expect(mock.runCommand).not.toHaveBeenCalled();
+ });
+ it("lets the verified Tesla owner reach the command runner without hardcoded VINs",async()=>{
+   mock.runCommand.mockResolvedValue({ok:true});
+   const r=await app.inject({method:"POST",url:"/vehicles/123/unlock",headers:auth()});
+   expect(r.statusCode).toBe(200);
+   expect(mock.ownerGet).toHaveBeenCalledWith(expect.stringContaining(VIN+"/drivers"),expect.objectContaining({headers:{Authorization:"Bearer per-user-token"}}));
+   expect(mock.runCommand).toHaveBeenCalledTimes(1);
+ });
+ it("scopes logs to the verified user and linked vehicle",async()=>{
    expect((await app.inject({url:"/logs/commands",headers:auth()})).statusCode).toBe(400);
-   expect((await app.inject({url:"/logs/commands?vehicleId=456",headers:auth()})).statusCode).toBe(403);
+   expect((await app.inject({url:"/logs/commands?vehicleId=789",headers:auth()})).statusCode).toBe(403);
    expect((await app.inject({url:"/logs/commands?vehicleId=123",headers:{...auth(),"x-triggered-by":B}})).statusCode).toBe(200);
    expect(mock.logFind).toHaveBeenCalledWith(expect.objectContaining({where:{vehicleId:"123",triggeredBy:A}}));
  });

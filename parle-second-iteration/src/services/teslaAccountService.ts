@@ -1,6 +1,7 @@
 import axios from "axios";
 import { prisma } from "../db/prisma.js";
 import { config } from "../config/env.js";
+import { isEligibleVehicle } from "./vehicleEligibility.js";
 import { sealToken,openToken } from "./tokenEncryption.js";
 
 // ── Public types ──────────────────────────────────────────
@@ -222,7 +223,7 @@ export async function getTeslaLinkStatus(
   if (!token.ok) return {...base,vehicleCount:0,hasVehicles:false,tokenExpired:true};
   try {
     const vehicles=await fetchUserVehicles(token.accessToken);
-    const vehicleCount=vehicles.filter(v=>config.allowedVins.has(v.vin.toUpperCase()) && /^\d+$/.test(v.id)).length;
+    const vehicleCount=vehicles.filter(isEligibleVehicle).length;
     return {...base,vehicleCount,hasVehicles:vehicleCount>0,tokenExpired:false};
   } catch {
     return {...base,vehicleCount:0,hasVehicles:false,tokenExpired:false};

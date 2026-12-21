@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { getUserAccessToken, fetchUserVehicles } from "../services/teslaAccountService.js";
-import { getAuthorizedVehicle, isAllowedTestVehicle } from "../services/testVehicleAuthorization.js";
+import { getAuthorizedVehicle } from "../services/testVehicleAuthorization.js";
+import { isEligibleVehicle } from "../services/vehicleEligibility.js";
 import { createTeslaClient } from "../clients/teslaClient.js";
 import { TeslaApi } from "../tesla/teslaApi.js";
 import { ApiError } from "../utils/errors.js";
@@ -13,7 +14,7 @@ export async function vehiclesRoutes(app:FastifyInstance) {
     const token=await getUserAccessToken(req.triggeredBy!);
     if(!token.ok) return ok(reply,[]);
     try {
-      const vehicles=(await fetchUserVehicles(token.accessToken)).filter(isAllowedTestVehicle);
+      const vehicles=(await fetchUserVehicles(token.accessToken)).filter(isEligibleVehicle);
       return ok(reply,vehicles.map(v=>({id:v.id,teslaVehicleId:v.id,vin:v.vin,friendlyName:v.displayName,state:v.state})));
     } catch { throw new ApiError(502,"tesla_upstream_error","Tesla inventory verification failed."); }
   });

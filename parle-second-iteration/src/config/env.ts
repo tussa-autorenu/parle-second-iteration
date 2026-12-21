@@ -48,8 +48,6 @@ export function validateTestDeployment() {
     ["SUPABASE_URL", config.supabaseUrl],
     ["SUPABASE_ANON_KEY", config.supabaseAnonKey],
     ["FRONTEND_URL (or WEB_APP_DEEP_LINK)", config.frontendUrl],
-    ["PARLE_TEST_ALLOWED_USER_IDS", config.allowedUsers.size],
-    ["PARLE_TEST_ALLOWED_VINS", config.allowedVins.size],
     ["TESLA_CLIENT_ID", process.env.TESLA_CLIENT_ID],
     ["TESLA_CLIENT_SECRET", process.env.TESLA_CLIENT_SECRET],
     ["TESLA_AUTH_URL", process.env.TESLA_AUTH_URL],

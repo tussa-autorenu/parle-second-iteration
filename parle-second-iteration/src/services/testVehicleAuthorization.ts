@@ -1,25 +1,46 @@
+import axios from "axios";
 import { config } from "../config/env.js";
 import { ApiError } from "../utils/errors.js";
 import { fetchUserVehicles, getUserAccessToken, type TeslaVehicleSummary } from "./teslaAccountService.js";
 import { prisma } from "../db/prisma.js";
 
-export function isAllowedTestVehicle(v:TeslaVehicleSummary) {
-  return Boolean(v.vin && config.allowedVins.has(v.vin.toUpperCase()) && /^\d+$/.test(v.id));
-}
+import { isEligibleVehicle } from "./vehicleEligibility.js";
 export async function getAuthorizedVehicle(userId:string,id:string) {
   // Never authorize using a locally claimed fleet row or merely having a linked account.
-  if(!config.allowedUsers.has(userId)) throw new ApiError(403,"access_denied","Not an approved tester.");
+  if(config.allowedUsers.size > 0 && !config.allowedUsers.has(userId)) throw new ApiError(403,"access_denied","Not an approved tester.");
   const token=await getUserAccessToken(userId);
   if(!token.ok) throw new ApiError(401,"tesla_auth_error","Link your Tesla account again.");
   let inventory:TeslaVehicleSummary[];
   try { inventory=await fetchUserVehicles(token.accessToken); }
   catch { throw new ApiError(502,"tesla_upstream_error","Could not verify vehicle access; action denied."); }
-  const vehicle=inventory.find(v=>v.id===id && isAllowedTestVehicle(v));
-  if(!vehicle) throw new ApiError(403,"access_denied","Vehicle is not authorized for this test.");
+  const vehicle=inventory.find(v=>v.id===id && isEligibleVehicle(v));
+  if(!vehicle) throw new ApiError(403,"access_denied","Vehicle is not authorized for this account.");
   return {vehicle,token};
 }
 export async function authorizeVehicleAction(userId:string,id:string,_command:string) {
   const {vehicle,token}=await getAuthorizedVehicle(userId,id);
+  // Tesla documents the drivers endpoint as owner-only. Require a successful
+  // live owner check before any physical command; never return driver data.
+  // A shared driver or an unavailable owner check must not authorize commands.
+  try {
+    const ownerCheck = await axios.get(
+      new URL("/api/1/vehicles/" + vehicle.vin + "/drivers", config.teslaBaseUrl).toString(), {
+        headers: { Authorization: `Bearer ${token.accessToken}` },
+        timeout: config.httpTimeoutMs,
+        maxRedirects: 0,
+        validateStatus: () => true,
+      },
+    );
+    if ([401, 403, 404].includes(ownerCheck.status)) {
+      throw new ApiError(403,"access_denied","Tesla vehicle owner authorization is required.");
+    }
+    if (ownerCheck.status !== 200) {
+      throw new ApiError(502,"tesla_upstream_error","Could not verify Tesla vehicle ownership; action denied.");
+    }
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(502,"tesla_upstream_error","Could not verify Tesla vehicle ownership; action denied.");
+  }
   // Build canonical storage mapping from Tesla's freshly verified inventory.
   const existing=await prisma.vehicle.findFirst({where:{id:vehicle.id,teslaVehicleId:vehicle.id}});
   if(existing && existing.vin!==vehicle.vin) throw new ApiError(403,"access_denied","Vehicle identity mismatch.");
