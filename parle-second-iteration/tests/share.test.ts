@@ -117,6 +117,16 @@ describe("owner-issued sharing",()=>{
     expect((await command(id,GUEST,"ready-vehicle")).statusCode).toBe(400);
     expect(m.run).toHaveBeenCalledTimes(1);
   });
+  it.each([null,false,true])("shared access selects the same per-vehicle VCP capability %s",async(vcpRequired)=>{
+    ownerAuth.dbVehicle.vcpRequired=vcpRequired;
+    const {createTeslaProxyClient}=await import("../src/clients/teslaClient.js");
+    vi.mocked(createTeslaProxyClient).mockReturnValue({} as any);
+    const id=await setup(true);
+    expect((await command(id,GUEST,"unlock")).statusCode).toBe(200);
+    expect(m.run).toHaveBeenCalledWith(expect.objectContaining({
+      tesla:expect.objectContaining({commandMode:vcpRequired===true?"command_protocol_proxy":"direct_fleet_rest"}),
+    }));
+  });
   it("allows wake and unlock but denies driving when not authorized",async()=>{
     const id=await setup(false);
     expect((await command(id)).statusCode).toBe(403);

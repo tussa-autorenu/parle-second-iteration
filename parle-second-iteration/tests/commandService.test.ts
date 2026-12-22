@@ -1,6 +1,6 @@
 import { describe,it,expect,vi,beforeEach } from "vitest";
-const m=vi.hoisted(()=>({create:vi.fn(),findUnique:vi.fn(),findFirst:vi.fn(),update:vi.fn()}));
-vi.mock("../src/db/prisma.js",()=>({prisma:{commandLog:m}}));
+const m=vi.hoisted(()=>({create:vi.fn(),findUnique:vi.fn(),findFirst:vi.fn(),update:vi.fn(),vehicleUpdate:vi.fn()}));
+vi.mock("../src/db/prisma.js",()=>({prisma:{commandLog:m,vehicle:{update:m.vehicleUpdate}}}));
 process.env.DATABASE_URL="postgresql://test:test@localhost:5432/test";
 process.env.TESLA_BASE_URL="https://fleet-api.prd.na.vn.cloud.tesla.com";
 const {runCommand}=await import("../src/services/commandService.js");
@@ -57,6 +57,21 @@ describe("one-shot command safety",()=>{
    await expect(runCommand(p)).rejects.toMatchObject({reason:"command_denied",message:expect.stringContaining("Tesla HTTP "+status)});
    expect(tesla.unlock).toHaveBeenCalledTimes(1);
    expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"FAIL",errorReason:"auth_expired_or_invalid",teslaStatus:status}});
+ });
+ it.each([403,422])("remembers an explicit direct REST VCP refusal (HTTP %s) without replaying",async(status)=>{
+   const {ApiError}=await import("../src/utils/errors.js");
+   tesla.unlock.mockRejectedValue(new ApiError(502,"vcp_required","unsigned command",{teslaStatus:status,via:"direct_fleet_rest"}));
+   await expect(runCommand(p)).rejects.toMatchObject({reason:"command_denied",message:expect.stringContaining("requirement has been saved")});
+   expect(m.vehicleUpdate).toHaveBeenCalledWith({where:{id:"123"},data:{vcpRequired:true,lastCapabilityCheckedAt:expect.any(Date)}});
+   expect(tesla.unlock).toHaveBeenCalledTimes(1);
+   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"FAIL",errorReason:"vcp_required",teslaStatus:status}});
+ });
+ it.each([["auth_expired_or_invalid",403,"direct_fleet_rest"],["vcp_required",403,"command_protocol_proxy"],["vcp_required",503,"direct_fleet_rest"]])("does not change routing for %s HTTP %s via %s",async(reason,status,via)=>{
+   const {ApiError}=await import("../src/utils/errors.js");
+   tesla.unlock.mockRejectedValue(new ApiError(502,reason,"error",{teslaStatus:status,via}));
+   await expect(runCommand(p)).rejects.toBeInstanceOf(ApiError);
+   expect(m.vehicleUpdate).not.toHaveBeenCalled();
+   expect(tesla.unlock).toHaveBeenCalledTimes(1);
  });
  it.each([200,408,500,503,504])("keeps ambiguous response HTTP %s pending",async(status)=>{
    const {ApiError}=await import("../src/utils/errors.js");

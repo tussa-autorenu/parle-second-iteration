@@ -162,7 +162,9 @@ export async function sharedCommand(userId:string,id:string,command:GuestCommand
   const {grant,auth}=await authorizeGuest(userId,id,command);
   const token=auth.tokenResult.accessToken,proxy=createTeslaProxyClient(token);
   const tesla=new TeslaApi(createTeslaClient(token),proxy,auth.vehicle.vin,token);
-  tesla.commandMode=proxy?"command_protocol_proxy":"direct_fleet_rest";
+  // Shared drivers use the same capability-based route as linked accounts.
+  tesla.commandMode=auth.dbVehicle.vcpRequired === true && proxy
+    ? "command_protocol_proxy" : "direct_fleet_rest";
   const result=await runCommand({
     vehicleId:auth.dbVehicle.id,teslaVehicleId:auth.vehicle.id,triggeredBy:userId,command,requestId,tesla,
     // Called before wake and again before the physical control, including after wake polling.

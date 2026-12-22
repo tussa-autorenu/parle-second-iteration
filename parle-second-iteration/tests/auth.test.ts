@@ -127,6 +127,16 @@ describe("linked Tesla owner and authorized-driver routes",()=>{
    expect(mock.runCommand).toHaveBeenCalledWith(expect.objectContaining({triggeredBy:B,teslaVehicleId:"123",command:command==="ready"?"ready-vehicle":command}));
    expect(mock.runCommand).toHaveBeenCalledTimes(1);
  });
+ it.each([null,false,true])("uses stored VCP capability %s rather than a global proxy switch",async(vcpRequired)=>{
+   mock.vehicleFind.mockResolvedValue({id:"123",vin:VIN,vcpRequired});
+   mock.clientCreate.mockReturnValue({});
+   mock.runCommand.mockResolvedValue({result:"SUCCESS"});
+   const r=await app.inject({method:"POST",url:"/vehicles/123/unlock",headers:auth(B)});
+   expect(r.statusCode).toBe(200);
+   expect(mock.runCommand).toHaveBeenCalledWith(expect.objectContaining({
+     tesla:expect.objectContaining({commandMode:vcpRequired===true?"command_protocol_proxy":"direct_fleet_rest"}),
+   }));
+ });
  it("still requires owner proof to share a vehicle that a driver can control directly",async()=>{
    mock.ownerGet.mockResolvedValue({status:403});
    const r=await app.inject({method:"POST",url:"/share/codes",headers:auth(B),payload:{vehicleId:"123",guestEmail:"guest@example.com",minutes:60,allowDrive:true}});

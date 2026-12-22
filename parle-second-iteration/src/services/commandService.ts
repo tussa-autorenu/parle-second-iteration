@@ -2,11 +2,13 @@ import { prisma } from "../db/prisma.js";
 import { ApiError } from "../utils/errors.js";
 import type { TeslaApi } from "../tesla/teslaApi.js";
 import { config } from "../config/env.js";
+import { markVcpRequired } from "./vehicleService.js";
 
 export type CommandName = "wake" | "unlock" | "enable-drive" | "lock" | "ready-vehicle";
 const enums = {wake:"WAKE",unlock:"UNLOCK","enable-drive":"ENABLE_DRIVE",lock:"LOCK","ready-vehicle":"READY_VEHICLE"} as const;
 type Step = "wake" | "unlock" | "lock" | "enable-drive";
 const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
+const isControlStep=(step:Step|"status")=>step==="lock"||step==="unlock"||step==="enable-drive";
 // Explicit client/auth/precondition rejections. Do not treat a response timeout,
 // network disconnect, 5xx, or missing confirmation as proof of non-execution.
 const definiteRejections=new Set([400,401,403,404,405,406,412,421,422,423,429,451]);
@@ -107,6 +109,16 @@ export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;comma
     const rejected=inFlight&&httpStatus!==null&&definiteRejections.has(httpStatus);
     const ambiguous=inFlight&&!rejected;
     const partial=confirmed.some(step=>step!=="wake");
+    // Learn only from an explicit, definitive VCP refusal on direct REST.
+    // Persist the route for the next separately authorized request; never
+    // automatically replay a failed or partially completed command.
+    let vcpDetected=false;
+    if(rejected && isControlStep(stage) && reason==="vcp_required" &&
+       (httpStatus===403 || httpStatus===422) &&
+       error instanceof ApiError && error.details?.via==="direct_fleet_rest") {
+      try { await markVcpRequired(p.vehicleId); vcpDetected=true; }
+      catch { /* retain the original rejection even if capability storage fails */ }
+    }
     try {
       await prisma.commandLog.update({where:{id:reservation.id},data:{
         result:ambiguous?"PENDING":"FAIL",errorReason:reason,teslaStatus:httpStatus,
@@ -121,7 +133,8 @@ export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;comma
     }
     if(rejected||partial) {
       const detail=httpStatus!==null?`Tesla HTTP ${httpStatus}; ${reason}`:reason;
-      throw new ApiError(409,"command_denied",`${prefix}${stage} did not complete (${detail}). No automatic retry was made.`,{teslaStatus:httpStatus,stage});
+      const nextRoute=vcpDetected?" Tesla requires signed commands for this vehicle; the requirement has been saved for future requests.":"";
+      throw new ApiError(409,"command_denied",`${prefix}${stage} did not complete (${detail}). No automatic retry was made.${nextRoute}`,{teslaStatus:httpStatus,stage});
     }
     // The target command was never dispatched. Preserve useful typed feedback
     // while avoiding raw upstream strings or driver data.

@@ -14,9 +14,10 @@ export async function runVehicleCommandForUser(params: {
   const token=auth.tokenResult.accessToken;
   const proxy=createTeslaProxyClient(token);
   const tesla=new TeslaApi(createTeslaClient(token),proxy,auth.vehicle.vin,token);
-  // Use the configured signed command proxy from the outset, rather than
-  // replaying possibly successful commands after an uncertain upstream result.
-  tesla.commandMode=proxy ? "command_protocol_proxy" : "direct_fleet_rest";
+  // Restore the original per-vehicle routing: a configured proxy is not
+  // a fleet-wide requirement. Unknown capability defaults to direct REST.
+  tesla.commandMode=auth.dbVehicle.vcpRequired === true && proxy
+    ? "command_protocol_proxy" : "direct_fleet_rest";
   const result=await runCommand({
     vehicleId: auth.dbVehicle.id, teslaVehicleId:auth.vehicle.id, triggeredBy, command, requestId, tesla,
   });
