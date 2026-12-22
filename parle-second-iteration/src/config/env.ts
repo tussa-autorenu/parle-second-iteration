@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { z } from "zod";
 import { tokenEncryptionKey } from "../services/tokenEncryption.js";
+import { parseFleetManagerGrants } from "./fleetManagerGrants.js";
 
 const Env = z.object({
   PORT: z.string().default("8080"),
@@ -21,6 +22,7 @@ const Env = z.object({
   WEB_APP_DEEP_LINK: z.string().url().optional(),
   PARLE_TEST_ALLOWED_USER_IDS: z.string().default(""),
   PARLE_TEST_ALLOWED_VINS: z.string().default(""),
+  PARLE_FLEET_MANAGER_GRANTS: z.string().default("[]"),
 });
 const parsed = Env.safeParse(process.env);
 if (!parsed.success) {
@@ -41,6 +43,7 @@ export const config = {
   frontendUrl: env.FRONTEND_URL ?? env.WEB_APP_DEEP_LINK,
   allowedUsers: csv(env.PARLE_TEST_ALLOWED_USER_IDS),
   allowedVins: csv(env.PARLE_TEST_ALLOWED_VINS.toUpperCase()),
+  fleetManagerGrants: parseFleetManagerGrants(env.PARLE_FLEET_MANAGER_GRANTS),
 };
 export function validateTestDeployment() {
   if (config.nodeEnv !== "production") return;

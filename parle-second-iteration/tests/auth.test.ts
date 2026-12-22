@@ -3,12 +3,13 @@ import type { FastifyInstance } from "fastify";
 const mock=vi.hoisted(()=>({
  authGet:vi.fn(), ownerGet:vi.fn(), post:vi.fn(), clientCreate:vi.fn(), inventory:vi.fn(), token:vi.fn(),
  sessionCreate:vi.fn(), sessionFind:vi.fn(), sessionDelete:vi.fn(), accountUpsert:vi.fn(),
- accountDelete:vi.fn(), vehicleFind:vi.fn(), vehicleCreate:vi.fn(), logFind:vi.fn(), runCommand:vi.fn(),
+ accountDelete:vi.fn(), accountFind:vi.fn(), shareCreate:vi.fn(), vehicleFind:vi.fn(), vehicleCreate:vi.fn(), logFind:vi.fn(), runCommand:vi.fn(),
 }));
 vi.mock("axios",async(importOriginal)=>({...await importOriginal<typeof import("axios")>(),default:{get:mock.authGet,post:mock.post,create:mock.clientCreate}}));
 vi.mock("../src/db/prisma.js",()=>({prisma:{
  teslaOAuthSession:{create:mock.sessionCreate,findUnique:mock.sessionFind,deleteMany:mock.sessionDelete},
- teslaAccount:{upsert:mock.accountUpsert,deleteMany:mock.accountDelete},
+ teslaAccount:{upsert:mock.accountUpsert,deleteMany:mock.accountDelete,findUnique:mock.accountFind},
+ vehicleShareCode:{create:mock.shareCreate},
  vehicle:{findMany:mock.vehicleFind,create:mock.vehicleCreate},
  commandLog:{findMany:mock.logFind},
 }}));
@@ -37,7 +38,7 @@ beforeEach(()=>{
    const t=opts.headers.Authorization.split(" ")[1];
    return {data:{id:JSON.parse(Buffer.from(t.split(".")[1],"base64url").toString()).sub}};
  });
- mock.token.mockResolvedValue({ok:true,accessToken:"per-user-token",expiresAt:new Date(Date.now()+100000),refreshed:false});
+ mock.token.mockResolvedValue({ok:true,accountId:"link",accessToken:"per-user-token",expiresAt:new Date(Date.now()+100000),refreshed:false});
  mock.inventory.mockResolvedValue([{id:"123",vin:VIN,displayName:"Test car",state:"online"},{id:"456",vin:OTHER,displayName:"Other",state:"online"}]);
  mock.vehicleFind.mockResolvedValue([{id:"123",teslaVehicleId:"123",vin:VIN}]);
  mock.logFind.mockResolvedValue([]);
@@ -46,6 +47,8 @@ beforeEach(()=>{
  mock.sessionDelete.mockImplementation(async({where})=>{if(!where.state)return {count:0};return {count:stateRows.delete(where.state)?1:0}});
  mock.post.mockResolvedValue({data:{access_token:"fake",refresh_token:"fake-refresh",expires_in:3600}});
  mock.accountUpsert.mockResolvedValue({});
+ mock.accountFind.mockResolvedValue({id:"link"});
+ mock.shareCreate.mockImplementation(async({data})=>data);
 });
 describe("linked Tesla owner and authorized-driver routes",()=>{
  it.each([["GET","/vehicles"],["GET","/vehicles/123"],["GET","/vehicles/123/status"],["GET","/logs/commands?vehicleId=123"],["GET","/auth/tesla/status"],["POST","/auth/tesla/start"],["POST","/auth/tesla/complete"],["POST","/auth/tesla/disconnect"],["POST","/vehicles/123/wake"],["POST","/vehicles/123/unlock"],["POST","/vehicles/123/lock"],["POST","/vehicles/123/ready"],["POST","/vehicles/123/enable-drive"]])("rejects old key+spoofed ID: %s %s",async(method,url)=>{
@@ -155,6 +158,34 @@ describe("linked Tesla owner and authorized-driver routes",()=>{
    expect(r.statusCode).toBe(409);
    expect(mock.runCommand).not.toHaveBeenCalled();
    expect(mock.vehicleCreate).not.toHaveBeenCalled();
+ });
+ it("lets an explicitly approved fleet manager issue a drive-enabled code for the exact VIN",async()=>{
+   const {config}=await import("../src/config/env.js");
+   const {managerGrantKey}=await import("../src/config/fleetManagerGrants.js");
+   mock.ownerGet.mockResolvedValue({status:403});
+   config.fleetManagerGrants.add(managerGrantKey(B,VIN));
+   const payload={vehicleId:"123",guestEmail:"guest@example.com",minutes:60,allowDrive:true};
+   try {
+     const r=await app.inject({method:"POST",url:"/share/codes",headers:auth(B),payload});
+     expect(r.statusCode).toBe(201);
+     expect(r.json().data).toMatchObject({vehicleId:"123",allowDrive:true});
+     expect(mock.shareCreate).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({ownerUserId:B,vehicleId:"123",vin:VIN})}));
+     expect(mock.ownerGet).not.toHaveBeenCalled();
+     // A different caller cannot inherit Ed's grant, including via a spoofed header.
+     expect((await app.inject({method:"POST",url:"/share/codes",headers:{...auth(C),"x-triggered-by":B},payload})).statusCode).toBe(403);
+     // The same manager cannot issue for an unapproved VIN.
+     expect((await app.inject({method:"POST",url:"/share/codes",headers:auth(B),payload:{...payload,vehicleId:"456"}})).statusCode).toBe(403);
+     expect(mock.shareCreate).toHaveBeenCalledTimes(1);
+     // Losing current Tesla access still denies delegation despite manager config.
+     mock.inventory.mockResolvedValueOnce([]);
+     expect((await app.inject({method:"POST",url:"/share/codes",headers:auth(B),payload})).statusCode).toBe(403);
+     expect(mock.shareCreate).toHaveBeenCalledTimes(1);
+     // This same authorization helper runs on redemption and every guest dispatch.
+     const {authorizeOwnerVehicleAction}=await import("../src/services/testVehicleAuthorization.js");
+     await expect(authorizeOwnerVehicleAction(B,"123","enable-drive")).resolves.toMatchObject({role:"fleet-manager",tokenUserId:B});
+     config.fleetManagerGrants.clear();
+     await expect(authorizeOwnerVehicleAction(B,"123","enable-drive")).rejects.toMatchObject({reason:"owner_verification_failed"});
+   } finally {config.fleetManagerGrants.clear();}
  });
  it("still requires owner proof to share a vehicle that a driver can control directly",async()=>{
    mock.ownerGet.mockResolvedValue({status:403});

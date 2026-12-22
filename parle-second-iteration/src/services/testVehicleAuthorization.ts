@@ -1,5 +1,6 @@
 import axios from "axios";
 import { config } from "../config/env.js";
+import { managerGrantKey } from "../config/fleetManagerGrants.js";
 import { ApiError } from "../utils/errors.js";
 import { fetchUserVehicles, getUserAccessToken, type TeslaVehicleSummary } from "./teslaAccountService.js";
 import { prisma } from "../db/prisma.js";
@@ -63,10 +64,16 @@ export async function authorizeLinkedVehicleAction(userId:string,id:string) {
   return {role:"linked-account" as const,tokenUserId:userId,tokenResult:token,vehicle,dbVehicle};
 }
 
-// Delegating Parle access to somebody else is an owner-only operation.
-// Require current Tesla owner proof both when issuing and using guest grants.
+// Delegation requires either current Tesla owner proof or a server-configured,
+// owner-approved fleet-manager grant for this exact verified user and VIN.
+// Both paths start with the same live Tesla inventory authorization. This
+// function is re-run on invite issuance, redemption and every guest dispatch.
 export async function authorizeOwnerVehicleAction(userId:string,id:string,_command:string) {
   const {vehicle,token}=await getAuthorizedVehicle(userId,id);
+  if(config.fleetManagerGrants.has(managerGrantKey(userId,vehicle.vin))) {
+    const dbVehicle=await mapVehicle(vehicle);
+    return {role:"fleet-manager" as const,tokenUserId:userId,tokenResult:token,ownerUserId:userId,vehicle,dbVehicle};
+  }
   try {
     const ownerCheck = await axios.get(
       new URL("/api/1/vehicles/" + vehicle.vin + "/drivers", config.teslaBaseUrl).toString(), {
@@ -77,7 +84,7 @@ export async function authorizeOwnerVehicleAction(userId:string,id:string,_comma
       },
     );
     if ([401, 403, 404].includes(ownerCheck.status)) {
-      throw new ApiError(403,"owner_verification_failed",`Tesla ownership verification was rejected (Tesla HTTP ${ownerCheck.status}). No vehicle command was sent.`,{teslaStatus:ownerCheck.status});
+      throw new ApiError(403,"owner_verification_failed",`Tesla ownership verification was rejected (Tesla HTTP ${ownerCheck.status}). Use the owner account or an approved fleet-manager grant for this vehicle. No vehicle command was sent.`,{teslaStatus:ownerCheck.status});
     }
     if (ownerCheck.status !== 200) {
       throw new ApiError(502,"owner_verification_failed",`Tesla ownership verification could not complete (Tesla HTTP ${ownerCheck.status}). No vehicle command was sent.`,{teslaStatus:ownerCheck.status});
