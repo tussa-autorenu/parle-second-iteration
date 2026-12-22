@@ -694,7 +694,7 @@ export function Dashboard() {
             {heading}
           </h2>
           <p className="mt-1 text-sm text-desat-7">
-            Live vehicle commands require owner authorization. Keep the vehicle safely parked.
+            Live vehicle commands require access through your linked Tesla account. Keep the vehicle safely parked.
           </p>
         </div>
 

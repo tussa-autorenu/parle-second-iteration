@@ -13,7 +13,7 @@ vi.mock("../src/db/prisma.js",()=>({prisma:{
   teslaAccount:{findUnique:m.account},
   $transaction:m.transaction,
 }}));
-vi.mock("../src/services/testVehicleAuthorization.js",()=>({authorizeVehicleAction:m.ownerCheck,getAuthorizedVehicle:vi.fn()}));
+vi.mock("../src/services/testVehicleAuthorization.js",()=>({authorizeOwnerVehicleAction:m.ownerCheck,authorizeLinkedVehicleAction:vi.fn(),getAuthorizedVehicle:vi.fn()}));
 vi.mock("../src/services/commandService.js",()=>({runCommand:m.run}));
 vi.mock("../src/services/teslaAccountService.js",()=>({getUserAccessToken:vi.fn(),fetchUserVehicles:vi.fn(),getTeslaLinkStatus:vi.fn()}));
 vi.mock("../src/clients/teslaClient.js",()=>({createTeslaClient:vi.fn(),createTeslaProxyClient:vi.fn()}));

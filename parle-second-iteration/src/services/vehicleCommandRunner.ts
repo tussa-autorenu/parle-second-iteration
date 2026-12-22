@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { randomUUID } from "node:crypto";
 import { createTeslaClient, createTeslaProxyClient } from "../clients/teslaClient.js";
 import { TeslaApi } from "../tesla/teslaApi.js";
-import { authorizeVehicleAction } from "./testVehicleAuthorization.js";
+import { authorizeLinkedVehicleAction } from "./testVehicleAuthorization.js";
 import { runCommand, type CommandName } from "./commandService.js";
 
 export async function runVehicleCommandForUser(params: {
@@ -10,7 +10,7 @@ export async function runVehicleCommandForUser(params: {
 }) {
   const { triggeredBy, vehicleParamId, command } = params;
   const requestId = params.requestId ?? randomUUID();
-  const auth = await authorizeVehicleAction(triggeredBy, vehicleParamId, command);
+  const auth = await authorizeLinkedVehicleAction(triggeredBy, vehicleParamId);
   const token=auth.tokenResult.accessToken;
   const proxy=createTeslaProxyClient(token);
   const tesla=new TeslaApi(createTeslaClient(token),proxy,auth.vehicle.vin,token);
@@ -20,5 +20,5 @@ export async function runVehicleCommandForUser(params: {
   const result=await runCommand({
     vehicleId: auth.dbVehicle.id, teslaVehicleId:auth.vehicle.id, triggeredBy, command, requestId, tesla,
   });
-  return {...result,vehicleId:auth.vehicle.id,command,requestId,role:"owner"};
+  return {...result,vehicleId:auth.vehicle.id,command,requestId,role:auth.role};
 }

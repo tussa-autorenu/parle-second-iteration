@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { TemporaryVehicleAccess, VehicleShareCode } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { ApiError } from "../utils/errors.js";
-import { authorizeVehicleAction } from "./testVehicleAuthorization.js";
+import { authorizeOwnerVehicleAction } from "./testVehicleAuthorization.js";
 import { sealToken, openToken } from "./tokenEncryption.js";
 import { createTeslaClient, createTeslaProxyClient } from "../clients/teslaClient.js";
 import { TeslaApi } from "../tesla/teslaApi.js";
@@ -62,7 +62,7 @@ const inviteView=(m:CodeMetadata)=>({
 });
 
 export async function createShare(ownerUserId:string, input:{vehicleId:string;guestEmail:string;minutes:number;allowDrive:boolean}) {
-  const auth=await authorizeVehicleAction(ownerUserId,input.vehicleId,"share");
+  const auth=await authorizeOwnerVehicleAction(ownerUserId,input.vehicleId,"share");
   await currentAccount(ownerUserId,auth.tokenResult.accountId);
   const raw=randomBytes(10).toString("hex").toUpperCase(), hash=digest(raw);
   const m:CodeMetadata=metadataSchema.parse({
@@ -85,7 +85,7 @@ export async function redeemShare(guestUserId:string,verifiedEmail:string|null|u
   if(!row || row.ownerUserId===guestUserId) throw denied();
   const m=readCode(row,hash);
   if(!m || m.guestEmail!==verifiedEmail) throw denied();
-  const auth=await authorizeVehicleAction(m.ownerUserId,m.vehicleId,"share");
+  const auth=await authorizeOwnerVehicleAction(m.ownerUserId,m.vehicleId,"share");
   if(auth.vehicle.vin!==m.vin || auth.tokenResult.accountId!==m.accountId) throw denied();
   await currentAccount(m.ownerUserId,m.accountId);
   const startsAt=now();
@@ -143,7 +143,7 @@ async function getGrant(userId:string,id:string,command?:GuestCommand) {
 }
 async function authorizeGuest(userId:string,id:string,command?:GuestCommand) {
   const grant=await getGrant(userId,id,command);
-  const auth=await authorizeVehicleAction(grant.ownerUserId,grant.vehicleId,command??"status");
+  const auth=await authorizeOwnerVehicleAction(grant.ownerUserId,grant.vehicleId,command??"status");
   if(auth.vehicle.vin!==grant.vin || auth.tokenResult.accountId!==grant.accountId) throw denied();
   // Recheck after Tesla network calls; a revoked or expired grant cannot dispatch.
   await getGrant(userId,id,command);

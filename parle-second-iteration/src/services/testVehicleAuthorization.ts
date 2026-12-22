@@ -17,11 +17,27 @@ export async function getAuthorizedVehicle(userId:string,id:string) {
   if(!vehicle) throw new ApiError(403,"access_denied","Vehicle is not authorized for this account.");
   return {vehicle,token};
 }
-export async function authorizeVehicleAction(userId:string,id:string,_command:string) {
+// Direct commands use the caller's own live Tesla inventory and OAuth grant.
+// Tesla verifies that same token for the actual command. The owner-only
+// drivers endpoint is not appropriate for a Tesla-authorized additional driver.
+async function mapVehicle(vehicle:TeslaVehicleSummary) {
+  const existing=await prisma.vehicle.findFirst({where:{id:vehicle.id,teslaVehicleId:vehicle.id}});
+  if(existing && existing.vin!==vehicle.vin) throw new ApiError(403,"access_denied","Vehicle identity mismatch.");
+  return existing??await prisma.vehicle.create({data:{
+    id:vehicle.id,teslaVehicleId:vehicle.id,vin:vehicle.vin,friendlyName:vehicle.displayName,
+  }});
+}
+
+export async function authorizeLinkedVehicleAction(userId:string,id:string) {
   const {vehicle,token}=await getAuthorizedVehicle(userId,id);
-  // Tesla documents the drivers endpoint as owner-only. Require a successful
-  // live owner check before any physical command; never return driver data.
-  // A shared driver or an unavailable owner check must not authorize commands.
+  const dbVehicle=await mapVehicle(vehicle);
+  return {role:"linked-account" as const,tokenUserId:userId,tokenResult:token,vehicle,dbVehicle};
+}
+
+// Delegating Parle access to somebody else is an owner-only operation.
+// Require current Tesla owner proof both when issuing and using guest grants.
+export async function authorizeOwnerVehicleAction(userId:string,id:string,_command:string) {
+  const {vehicle,token}=await getAuthorizedVehicle(userId,id);
   try {
     const ownerCheck = await axios.get(
       new URL("/api/1/vehicles/" + vehicle.vin + "/drivers", config.teslaBaseUrl).toString(), {
@@ -41,11 +57,6 @@ export async function authorizeVehicleAction(userId:string,id:string,_command:st
     if (error instanceof ApiError) throw error;
     throw new ApiError(502,"owner_verification_failed","Could not reach Tesla for ownership verification. No vehicle command was sent.");
   }
-  // Build canonical storage mapping from Tesla's freshly verified inventory.
-  const existing=await prisma.vehicle.findFirst({where:{id:vehicle.id,teslaVehicleId:vehicle.id}});
-  if(existing && existing.vin!==vehicle.vin) throw new ApiError(403,"access_denied","Vehicle identity mismatch.");
-  const dbVehicle=existing??await prisma.vehicle.create({data:{
-    id:vehicle.id,teslaVehicleId:vehicle.id,vin:vehicle.vin,friendlyName:vehicle.displayName,
-  }});
+  const dbVehicle=await mapVehicle(vehicle);
   return {role:"owner" as const,tokenUserId:userId,tokenResult:token,ownerUserId:userId,vehicle,dbVehicle};
 }
