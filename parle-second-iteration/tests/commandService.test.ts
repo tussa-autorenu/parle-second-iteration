@@ -1,5 +1,5 @@
 import { describe,it,expect,vi,beforeEach } from "vitest";
-const m=vi.hoisted(()=>({create:vi.fn(),findUnique:vi.fn(),update:vi.fn()}));
+const m=vi.hoisted(()=>({create:vi.fn(),findUnique:vi.fn(),findFirst:vi.fn(),update:vi.fn()}));
 vi.mock("../src/db/prisma.js",()=>({prisma:{commandLog:m}}));
 process.env.DATABASE_URL="postgresql://test:test@localhost:5432/test";
 process.env.TESLA_BASE_URL="https://fleet-api.prd.na.vn.cloud.tesla.com";
@@ -8,7 +8,7 @@ const tesla={getState:vi.fn(),wake:vi.fn(),lock:vi.fn(),unlock:vi.fn(),enableDri
 const p={vehicleId:"123",teslaVehicleId:"123",requestId:"test-id",command:"unlock" as const,triggeredBy:"owner",tesla:tesla as any};
 beforeEach(()=>{
  vi.resetAllMocks();m.create.mockResolvedValue({id:"reservation"});m.update.mockResolvedValue({});
- tesla.getState.mockResolvedValue({onlineStatus:"AWAKE"});tesla.unlock.mockResolvedValue({teslaStatus:200});
+ tesla.getState.mockResolvedValue({onlineStatus:"AWAKE"});tesla.unlock.mockResolvedValue({teslaStatus:200});tesla.wake.mockResolvedValue({teslaStatus:200});
 });
 describe("one-shot command safety",()=>{
  it("reserves before sending command, records success",async()=>{
@@ -29,8 +29,61 @@ describe("one-shot command safety",()=>{
  });
  it("does not send a command when reservation is blocked",async()=>{
    m.create.mockRejectedValue(new Error("unique"));m.findUnique.mockResolvedValue(null);
-   await expect(runCommand(p)).rejects.toMatchObject({statusCode:409});
+   m.findFirst.mockResolvedValue({triggeredBy:"owner",command:"UNLOCK",errorReason:"auth_expired_or_invalid",teslaStatus:403});
+   await expect(runCommand(p)).rejects.toMatchObject({statusCode:409,reason:"command_pending",message:expect.stringContaining("Tesla HTTP 403")});
    expect(tesla.unlock).not.toHaveBeenCalled();
+ });
+ it("identifies a reservation failure as a DB problem, not a Tesla timeout",async()=>{
+   m.create.mockRejectedValue(Object.assign(new Error("private DB connection info"),{code:"P2022"}));
+   m.findUnique.mockResolvedValue(null);m.findFirst.mockResolvedValue(null);
+   await expect(runCommand(p)).rejects.toMatchObject({statusCode:503,reason:"command_storage_unavailable",message:expect.stringContaining("No new vehicle command was sent"),details:{databaseCode:"P2022"}});
+   expect(tesla.getState).not.toHaveBeenCalled();
+   expect(tesla.unlock).not.toHaveBeenCalled();
+ });
+ it("does not expose details of another driver's pending command",async()=>{
+   m.create.mockRejectedValue(new Error("unique"));
+   m.findFirst.mockResolvedValue({triggeredBy:"other",command:"ENABLE_DRIVE",errorReason:"auth_expired_or_invalid",teslaStatus:403});
+   try {await runCommand(p);throw new Error("Should be blocked");}
+   catch(error:any) {
+     expect(error.reason).toBe("command_pending");
+     expect(error.message).not.toContain("enable-drive");
+     expect(error.message).not.toContain("403");
+   }
+   expect(tesla.unlock).not.toHaveBeenCalled();
+ });
+ it.each([401,403,404,412,429])("records explicit Tesla HTTP %s rejection, releases reservation, and does not retry",async(status)=>{
+   const {ApiError}=await import("../src/utils/errors.js");
+   tesla.unlock.mockRejectedValue(new ApiError(502,"auth_expired_or_invalid","private upstream text",{teslaStatus:status}));
+   await expect(runCommand(p)).rejects.toMatchObject({reason:"command_denied",message:expect.stringContaining("Tesla HTTP "+status)});
+   expect(tesla.unlock).toHaveBeenCalledTimes(1);
+   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"FAIL",errorReason:"auth_expired_or_invalid",teslaStatus:status}});
+ });
+ it.each([200,408,500,503,504])("keeps ambiguous response HTTP %s pending",async(status)=>{
+   const {ApiError}=await import("../src/utils/errors.js");
+   tesla.unlock.mockRejectedValue(new ApiError(502,"command_rejected","private error",{teslaStatus:status}));
+   await expect(runCommand(p)).rejects.toMatchObject({reason:"command_rejected",message:expect.stringContaining("unconfirmed")});
+   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"PENDING",errorReason:"command_rejected",teslaStatus:status}});
+   expect(tesla.unlock).toHaveBeenCalledTimes(1);
+ });
+ it("reports a confirmed unlock followed by a rejected drive as partial, not uncertain",async()=>{
+   const {ApiError}=await import("../src/utils/errors.js");
+   tesla.enableDrive.mockRejectedValue(new ApiError(502,"auth_expired_or_invalid","private upstream text",{teslaStatus:403}));
+   await expect(runCommand({...p,command:"ready-vehicle"})).rejects.toMatchObject({reason:"command_denied",message:expect.stringContaining("Tesla acknowledged unlock")});
+   expect(tesla.unlock).toHaveBeenCalledTimes(1);
+   expect(tesla.enableDrive).toHaveBeenCalledTimes(1);
+   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"FAIL",errorReason:"auth_expired_or_invalid",teslaStatus:403}});
+ });
+ it("keeps partial ready pending when the drive outcome is unclear",async()=>{
+   tesla.enableDrive.mockRejectedValue(new Error("timeout"));
+   await expect(runCommand({...p,command:"ready-vehicle"})).rejects.toMatchObject({reason:"command_rejected",message:expect.stringContaining("Tesla acknowledged unlock")});
+   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"PENDING",errorReason:"unknown",teslaStatus:null}});
+ });
+ it("does not mark a confirmed Tesla success as FAIL if DB persistence fails",async()=>{
+   m.update.mockRejectedValue(new Error("DB offline"));
+   await expect(runCommand(p)).rejects.toMatchObject({reason:"command_storage_unavailable",message:expect.stringContaining("Tesla acknowledged the command")});
+   expect(m.update).toHaveBeenCalledTimes(1);
+   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"SUCCESS",teslaStatus:200}});
+   expect(tesla.unlock).toHaveBeenCalledTimes(1);
  });
  it("dispatches an authorized guest drive exactly once after the authorization check",async()=>{
    const check=vi.fn().mockResolvedValue(undefined);
@@ -50,6 +103,6 @@ describe("one-shot command safety",()=>{
    tesla.unlock.mockRejectedValue(new Error("timeout"));
    await expect(runCommand(p)).rejects.toMatchObject({statusCode:409});
    expect(tesla.unlock).toHaveBeenCalledTimes(1);
-   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{errorReason:"unknown"}});
+   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"PENDING",errorReason:"unknown",teslaStatus:null}});
  });
 });

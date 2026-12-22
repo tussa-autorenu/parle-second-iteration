@@ -16,6 +16,15 @@ export function fail(reply: FastifyReply, err: unknown) {
       reply.log.warn({ reason: err.reason, teslaStatus: typeof teslaStatus === "number" ? teslaStatus : undefined },
         "Vehicle authorization denied");
     }
+    if (["command_pending","command_storage_unavailable","command_denied","command_rejected"].includes(err.reason)) {
+      const teslaStatus=err.details?.teslaStatus, databaseCode=err.details?.databaseCode, stage=err.details?.stage;
+      reply.log.warn({
+        reason:err.reason,
+        teslaStatus:typeof teslaStatus==="number"?teslaStatus:undefined,
+        databaseCode:typeof databaseCode==="string"&&/^P\d{4}$/.test(databaseCode)?databaseCode:undefined,
+        stage:typeof stage==="string"&&["wake","status","lock","unlock","enable-drive"].includes(stage)?stage:undefined,
+      },"Vehicle command did not complete");
+    }
     return reply.code(err.statusCode).send({
       ok: false,
       error: { reason: err.reason, message: err.reason === "command_rejected" ? err.message : err.reason.startsWith("tesla_") || err.reason === "generic_tesla_upstream_error" ? "Tesla request failed. Check connection and vehicle state." : err.message, details: null }

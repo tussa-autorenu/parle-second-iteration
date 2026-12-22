@@ -5,28 +5,72 @@ import { config } from "../config/env.js";
 
 export type CommandName = "wake" | "unlock" | "enable-drive" | "lock" | "ready-vehicle";
 const enums = {wake:"WAKE",unlock:"UNLOCK","enable-drive":"ENABLE_DRIVE",lock:"LOCK","ready-vehicle":"READY_VEHICLE"} as const;
+type Step = "wake" | "unlock" | "lock" | "enable-drive";
 const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
-const uncertain=()=>new ApiError(409,"command_rejected","Command outcome is unconfirmed. Check the actual vehicle before issuing another command.");
+// Explicit client/auth/precondition rejections. Do not treat a response timeout,
+// network disconnect, 5xx, or missing confirmation as proof of non-execution.
+const definiteRejections=new Set([400,401,403,404,405,406,412,421,422,423,429,451]);
+const upstreamStatus=(error:unknown)=>{
+  const n=error instanceof ApiError?error.details?.teslaStatus:null;
+  return typeof n==="number"&&Number.isInteger(n)&&n>=100&&n<=599?n:null;
+};
+const dbCode=(error:unknown)=>{
+  const code=error&&typeof error==="object"&&"code" in error?error.code:null;
+  return typeof code==="string"&&/^P\d{4}$/.test(code)?code:undefined;
+};
+const failureReason=(error:unknown)=>error instanceof ApiError?error.reason:"unknown";
+const label=(value:string)=>value.toLowerCase().replace(/_/g,"-");
+const safeReason=(value:string|null|undefined)=>value&&/^[a-z_]{1,64}$/.test(value)?value:null;
+function storageFailure(error:unknown, message="Parle could not reserve this command in the database. No new vehicle command was sent. Check the database migrations and permissions.") {
+  return new ApiError(503,"command_storage_unavailable",message,{databaseCode:dbCode(error)});
+}
+function priorPending(row:{triggeredBy:string;command:string;errorReason?:string|null;teslaStatus?:number|null},actor:string) {
+  // Do not reveal another driver's command details.
+  const own=row.triggeredBy===actor;
+  const reason=own?safeReason(row.errorReason):null;
+  const status=own&&typeof row.teslaStatus==="number"?row.teslaStatus:null;
+  const detail=own?` (${label(row.command)}${reason?": "+reason:""}${status?"; Tesla HTTP "+status:""})`:"";
+  return new ApiError(409,"command_pending",`An earlier vehicle command is still pending${detail}. No new command was sent. A test administrator must reconcile the earlier outcome before retrying.`,{teslaStatus:status});
+}
 
-export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;command:CommandName;requestId:string;triggeredBy:string;tesla:TeslaApi; beforeDispatch?:()=>Promise<void>}) {
+export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;command:CommandName;requestId:string;triggeredBy:string;tesla:TeslaApi;beforeDispatch?:()=>Promise<void>}) {
   const key={vehicleId:p.vehicleId,requestId:p.requestId,command:enums[p.command]};
-  let reservation: {id:string};
+  let reservation:{id:string};
   try {
     reservation=await prisma.commandLog.create({data:{...key,triggeredBy:p.triggeredBy,result:"PENDING"},select:{id:true}});
-  } catch {
-    // A duplicate request or another in-flight command must not send anything to Tesla.
-    const previous=await prisma.commandLog.findUnique({where:{vehicleId_requestId_command:key}});
-    if(previous?.triggeredBy===p.triggeredBy && previous.result==="SUCCESS") return {replay:true,result:"SUCCESS",teslaStatus:previous.teslaStatus};
-    throw uncertain();
+  } catch(error) {
+    // Inspect the recorded state, not an exception's raw text. Even if a DB
+    // write timed out we never dispatch without an acknowledged reservation.
+    let previous, pending;
+    try {
+      previous=await prisma.commandLog.findUnique({where:{vehicleId_requestId_command:key}});
+      if(previous?.triggeredBy===p.triggeredBy && previous.result==="SUCCESS") return {replay:true,result:"SUCCESS",teslaStatus:previous.teslaStatus};
+      pending=await prisma.commandLog.findFirst({where:{vehicleId:p.vehicleId,result:"PENDING"},select:{triggeredBy:true,command:true,errorReason:true,teslaStatus:true}});
+    } catch { throw storageFailure(error); }
+    if(pending) throw priorPending(pending,p.triggeredBy);
+    if(previous) throw new ApiError(409,"command_pending","This request ID has already been recorded. No new vehicle command was sent.");
+    // A missing PENDING enum/table, DB permissions, or infrastructure failure
+    // is not an uncertain Tesla outcome. The new command never left Parle.
+    throw storageFailure(error);
   }
+
+  let stage:Step|"status"="status";
+  let inFlight=false;
+  const confirmed:Step[]=[];
   let status:number|null=null;
-  let dispatched=false;
-  const checkDispatch=async()=>{ await p.beforeDispatch?.(); dispatched=true; };
+  async function dispatch(step:Step, action:()=>Promise<{teslaStatus:number}>) {
+    stage=step;
+    await p.beforeDispatch?.();
+    inFlight=true;
+    const result=await action();
+    inFlight=false;
+    confirmed.push(step);
+    return result.teslaStatus;
+  }
   try {
     const t=p.tesla,id=p.teslaVehicleId;
     if(p.command==="wake") {
-      await checkDispatch();
-      status=(await t.wake(id)).teslaStatus;
+      status=await dispatch("wake",()=>t.wake(id));
     } else {
       let state:{onlineStatus:string};
       try { state=await t.getState(id); }
@@ -35,8 +79,8 @@ export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;comma
         else throw error;
       }
       if(state.onlineStatus!=="AWAKE") {
-        await checkDispatch();
-        await t.wake(id);
+        await dispatch("wake",()=>t.wake(id));
+        stage="status";
         const deadline=Date.now()+config.wakeTimeoutSeconds*1000;
         while(Date.now()<deadline) {
           await sleep(config.wakePollIntervalMs);
@@ -45,36 +89,55 @@ export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;comma
         }
       }
       if(state.onlineStatus!=="AWAKE") throw new ApiError(409,"asleep_timeout","Vehicle did not wake.");
-      await checkDispatch();
       switch(p.command) {
-        case "lock": status=(await t.lock(id)).teslaStatus; break;
-        case "unlock": status=(await t.unlock(id)).teslaStatus; break;
-        case "enable-drive": status=(await t.enableDrive(id)).teslaStatus; break;
+        case "lock": status=await dispatch("lock",()=>t.lock(id)); break;
+        case "unlock": status=await dispatch("unlock",()=>t.unlock(id)); break;
+        case "enable-drive": status=await dispatch("enable-drive",()=>t.enableDrive(id)); break;
         case "ready-vehicle":
-          await t.unlock(id);
-          await checkDispatch();
-          status=(await t.enableDrive(id)).teslaStatus;
+          await dispatch("unlock",()=>t.unlock(id));
+          status=await dispatch("enable-drive",()=>t.enableDrive(id));
           break;
       }
     }
-    await prisma.commandLog.update({where:{id:reservation.id},data:{result:"SUCCESS",teslaStatus:status}});
-    return {replay:false,result:"SUCCESS",teslaStatus:status};
-  } catch (error) {
-    if (!dispatched) {
-      await prisma.commandLog.update({where:{id:reservation.id},data:{result:"FAIL",errorReason:error instanceof ApiError?error.reason:"unknown"}}).catch(()=>undefined);
-      throw error;
+  } catch(error) {
+    const reason=failureReason(error), httpStatus=upstreamStatus(error);
+    // Only an explicit client-side rejection is definitive once dispatched.
+    // An acknowledged wake or unlock is not itself an unresolved operation;
+    // for a multi-step Ready command, report that known partial result.
+    const rejected=inFlight&&httpStatus!==null&&definiteRejections.has(httpStatus);
+    const ambiguous=inFlight&&!rejected;
+    const partial=confirmed.some(step=>step!=="wake");
+    try {
+      await prisma.commandLog.update({where:{id:reservation.id},data:{
+        result:ambiguous?"PENDING":"FAIL",errorReason:reason,teslaStatus:httpStatus,
+      }});
+    } catch(recordError) {
+      throw storageFailure(recordError,`Parle could not record the outcome of the ${p.command} request. Check the actual vehicle before issuing another command.`);
     }
-    // An upstream timeout or partial ready flow may have taken effect. Never
-    // replay it. Keep the reservation PENDING until a test admin reconciles it.
-    const reason=error instanceof ApiError?error.reason:"unknown";
-    await prisma.commandLog.update({where:{id:reservation.id},data:{errorReason:reason}}).catch(()=>undefined);
-    if(error instanceof ApiError && ["asleep_timeout","vcp_required","tesla_pairing_required","mobile_access_disabled","vehicle_in_service"].includes(error.reason)) {
-      // Only release known safe failures. A partially completed ready is uncertain.
-      if(p.command!=="ready-vehicle") {
-        await prisma.commandLog.update({where:{id:reservation.id},data:{result:"FAIL"}}).catch(()=>undefined);
-        throw error;
-      }
+    const prefix=partial?`Tesla acknowledged ${confirmed.join(", ")}, but `:"";
+    if(ambiguous) {
+      const context=httpStatus!==null?`Tesla HTTP ${httpStatus}; ${reason}`:reason;
+      throw new ApiError(409,"command_rejected",`${prefix}the ${stage} command outcome is unconfirmed (${context}). Check the actual vehicle before issuing another command.`,{teslaStatus:httpStatus,stage});
     }
-    throw uncertain();
+    if(rejected||partial) {
+      const detail=httpStatus!==null?`Tesla HTTP ${httpStatus}; ${reason}`:reason;
+      throw new ApiError(409,"command_denied",`${prefix}${stage} did not complete (${detail}). No automatic retry was made.`,{teslaStatus:httpStatus,stage});
+    }
+    // The target command was never dispatched. Preserve useful typed feedback
+    // while avoiding raw upstream strings or driver data.
+    if(error instanceof ApiError) {
+      if(["access_denied","owner_verification_failed","asleep_timeout"].includes(error.reason)) throw error;
+      throw new ApiError(error.statusCode,error.reason,"Could not complete the pre-command vehicle check.",{teslaStatus:httpStatus,stage});
+    }
+    throw new ApiError(502,"command_denied","Could not complete the pre-command vehicle check. No target command was sent.",{stage});
   }
+
+  // Tesla confirmed success. A failed DB update must not be treated as a
+  // failed vehicle command or automatically repeated.
+  try {
+    await prisma.commandLog.update({where:{id:reservation.id},data:{result:"SUCCESS",teslaStatus:status}});
+  } catch(error) {
+    throw storageFailure(error,"Tesla acknowledged the command, but Parle could not save its result. Check the actual vehicle before issuing another command.");
+  }
+  return {replay:false,result:"SUCCESS",teslaStatus:status};
 }

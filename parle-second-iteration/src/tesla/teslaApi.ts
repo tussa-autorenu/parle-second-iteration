@@ -313,7 +313,11 @@ export class TeslaApi {
     let lastRawError: unknown;
     try {
       const r = await activeClient.post(path, body ?? {}, { headers: reqHeaders });
-      if (!isWake && r.data?.response?.result !== true) throw new ApiError(502, "command_rejected", "Tesla did not confirm the command.");
+      if (!isWake && r.data?.response?.result !== true) {
+        // Missing/false confirmation is not proof of non-execution. Record
+        // status without exposing potentially sensitive upstream response data.
+        throw new ApiError(502, "command_rejected", "Tesla did not confirm the command.", {teslaStatus:r.status});
+      }
       return { teslaStatus: r.status, data: (r.data ?? {}) as JsonObject, via, authHeaderPresent };
     } catch (error) {
       if (error instanceof ApiError) throw error;
