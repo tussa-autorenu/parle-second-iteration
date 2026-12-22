@@ -8,7 +8,7 @@ Deploy the existing Vercel project from the restored `fleet-web-app` branch, roo
 - `NEXT_PUBLIC_SUPABASE_URL`: existing Supabase Auth project URL
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY`: that project's publishable/anon key, not a service-role key
 
-The browser does not need any custom backend shared API key, Tesla client secret, Tesla token, database password or private signing key. Do not restore these to frontend env vars. Restrict access to invited owner test users and use the exact web origin as the backend's FRONTEND_URL. See ../parle-second-iteration/README.md for full deployment gates.
+The browser does not need any custom backend shared API key, Tesla client secret, Tesla token, database password or private signing key. Do not restore these to frontend env vars. Use the exact web origin as the backend's FRONTEND_URL. Account creation is available again through Supabase email/password registration. In Supabase Auth, enable email signup and email confirmation and allow the deployed frontend root URL as a confirmation redirect. Creating a Parle account alone does not grant vehicle access; a current Tesla connection or a valid guest grant is required. See ../parle-second-iteration/README.md for full deployment gates.
 
 Use Connect Tesla after signing in. The consent flow returns to the same verified session and performs completion via an authenticated request. Commands are real; confirm with the owner present and car parked safely. Disconnect and revoke the Tesla grant when finished.
 

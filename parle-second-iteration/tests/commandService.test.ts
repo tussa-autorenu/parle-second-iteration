@@ -146,3 +146,94 @@ describe("one-shot command safety",()=>{
    expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"PENDING",errorReason:"unknown",teslaStatus:null}});
  });
 });
+
+describe("Ready with actual Tesla response parsing",()=>{
+ async function client(locked:boolean, responses:unknown[], useProxy=false) {
+   const {TeslaApi}=await import("../src/tesla/teslaApi.js");
+   const get=vi.fn().mockResolvedValue({data:{response:{state:"online",vehicle_state:{locked}}}});
+   const post=vi.fn();
+   responses.forEach(data=>post.mockResolvedValueOnce({status:200,data}));
+   const fleetPost=useProxy?vi.fn():post;
+   const t=new TeslaApi({get,post:fleetPost} as any,useProxy?{post} as any:null,"test-vin","test-token");
+   if(useProxy)t.commandMode="command_protocol_proxy";
+   return {t,post,fleetPost,get};
+ }
+ const success={response:{result:true,reason:""}};
+ const refusal=(reason:string)=>({response:{result:false,reason}});
+ it("an already unlocked vehicle needs only the drive step and a fresh authorization check",async()=>{
+   const {t,post}=await client(false,[success]);
+   const check=vi.fn().mockResolvedValue(undefined);
+   await expect(runCommand({...p,command:"ready-vehicle",tesla:t,beforeDispatch:check})).resolves.toMatchObject({result:"SUCCESS"});
+   expect(post).toHaveBeenCalledTimes(1);
+   expect(post.mock.calls[0][0]).toContain("/command/remote_start_drive");
+   expect(check).toHaveBeenCalledTimes(1);
+ });
+ it("continues after an already-unlocked refusal only if a fresh state read verifies it",async()=>{
+   const {t,post,get}=await client(true,[refusal("already_unlocked"),success]);
+   get.mockResolvedValueOnce({data:{response:{state:"online",vehicle_state:{locked:true}}}})
+      .mockResolvedValueOnce({data:{response:{state:"online",vehicle_state:{locked:false}}}});
+   const check=vi.fn().mockResolvedValue(undefined);
+   await expect(runCommand({...p,command:"ready-vehicle",tesla:t,beforeDispatch:check})).resolves.toMatchObject({result:"SUCCESS"});
+   expect(get).toHaveBeenCalledTimes(2);
+   expect(post.mock.calls.map(args=>args[0])).toEqual([
+     "/api/1/vehicles/123/command/door_unlock", "/api/1/vehicles/123/command/remote_start_drive",
+   ]);
+   expect(check).toHaveBeenCalledTimes(2);
+ });
+ it("does not enable drive when an already-unlocked refusal disagrees with live state",async()=>{
+   const {t,post,get}=await client(true,[refusal("already_unlocked")]);
+   await expect(runCommand({...p,command:"ready-vehicle",tesla:t})).rejects.toMatchObject({reason:"command_denied"});
+   expect(get).toHaveBeenCalledTimes(2);
+   expect(post).toHaveBeenCalledTimes(1);
+ });
+ it("a locked vehicle still unlocks then enables drive",async()=>{
+   const {t,post}=await client(true,[success,success]);
+   await expect(runCommand({...p,command:"ready-vehicle",tesla:t})).resolves.toMatchObject({result:"SUCCESS"});
+   expect(post.mock.calls.map(args=>args[0])).toEqual([
+     "/api/1/vehicles/123/command/door_unlock",
+     "/api/1/vehicles/123/command/remote_start_drive",
+   ]);
+ });
+ it("an explicit HTTP 200 unlock refusal stops Ready, releases the reservation, and preserves safe detail",async()=>{
+   const {t,post}=await client(true,[refusal("mobile_access_disabled")]);
+   await expect(runCommand({...p,command:"ready-vehicle",tesla:t})).rejects.toMatchObject({reason:"command_denied",message:expect.stringContaining("Mobile Access is disabled")});
+   expect(post).toHaveBeenCalledTimes(1);
+   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"FAIL",errorReason:"mobile_access_disabled",teslaStatus:200,errorMessage:expect.stringContaining("unlock did not complete")}});
+ });
+ it("reports the exact failing Ready step after a confirmed unlock",async()=>{
+   const {t,post}=await client(true,[success,refusal("keyless_driving_disabled")]);
+   await expect(runCommand({...p,command:"ready-vehicle",tesla:t})).rejects.toMatchObject({reason:"command_denied",message:expect.stringContaining("Tesla acknowledged unlock, but enable-drive did not complete")});
+   expect(post).toHaveBeenCalledTimes(2);
+   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"FAIL",errorReason:"keyless_driving_disabled",teslaStatus:200,errorMessage:expect.stringContaining("keyless driving is not enabled")}});
+ });
+ it.each([
+   refusal("timeout"), refusal("car could not execute command: timeout"), refusal(""), refusal("new unknown reason"),
+   {}, {response:{result:"false",reason:"command denied"}}, {error:"failure",response:{result:true}},
+ ])("does not release an unconfirmed HTTP 200: %j",async(response)=>{
+   const {t,post}=await client(true,[response]);
+   await expect(runCommand({...p,command:"ready-vehicle",tesla:t})).rejects.toMatchObject({reason:"command_rejected",message:expect.stringContaining("unconfirmed")});
+   expect(post).toHaveBeenCalledTimes(1);
+   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"PENDING",errorReason:"command_rejected",teslaStatus:200,errorMessage:expect.stringContaining("outcome is unconfirmed")}});
+ });
+ it("handles a confirmed refusal via proxy without changing routing or replaying",async()=>{
+   const {t,post,fleetPost}=await client(false,[refusal("car could not execute command: vehicle must be parked")],true);
+   await expect(runCommand({...p,command:"ready-vehicle",tesla:t})).rejects.toMatchObject({reason:"command_denied",message:expect.stringContaining("already unlocked")});
+   expect(post).toHaveBeenCalledTimes(1);
+   expect(fleetPost).not.toHaveBeenCalled();
+   expect(m.vehicleUpdate).not.toHaveBeenCalled();
+   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"FAIL",errorReason:"vehicle_not_parked",teslaStatus:200,errorMessage:expect.any(String)}});
+ });
+ it("learns only explicit VCP refusal from direct REST without replaying",async()=>{
+   const {t,post}=await client(true,[refusal("unsigned_cmds_hardlocked")]);
+   await expect(runCommand({...p,tesla:t})).rejects.toMatchObject({reason:"command_denied",message:expect.stringContaining("requirement has been saved")});
+   expect(post).toHaveBeenCalledTimes(1);
+   expect(m.vehicleUpdate).toHaveBeenCalledTimes(1);
+   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"FAIL",errorReason:"vcp_required",teslaStatus:200,errorMessage:expect.any(String)}});
+ });
+ it("keeps a confirmed-unlock/uncertain-drive Ready pending without retry",async()=>{
+   const {t,post}=await client(true,[success,refusal("no response")]);
+   await expect(runCommand({...p,command:"ready-vehicle",tesla:t})).rejects.toMatchObject({reason:"command_rejected",message:expect.stringContaining("Tesla acknowledged unlock")});
+   expect(post).toHaveBeenCalledTimes(2);
+   expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"PENDING",errorReason:"command_rejected",teslaStatus:200,errorMessage:expect.stringContaining("outcome is unconfirmed")}});
+ });
+});

@@ -24,6 +24,8 @@ export function fail(reply: FastifyReply, err: unknown) {
         databaseCode:typeof databaseCode==="string"&&/^P\d{4}$/.test(databaseCode)?databaseCode:undefined,
         via:via==="direct_fleet_rest"||via==="command_protocol_proxy"?via:undefined,
         upstreamReason:typeof upstreamReason==="string"&&/^[a-z_]{1,64}$/.test(upstreamReason)?upstreamReason:undefined,
+        confirmation:["missing_result","contradictory_result","unclassified_false"].includes(String(err.details?.confirmation))?err.details?.confirmation:undefined,
+        confirmedSteps:Array.isArray(err.details?.confirmedSteps)?err.details.confirmedSteps.filter(step=>["wake","lock","unlock","enable-drive"].includes(step)):undefined,
         stage:typeof stage==="string"&&["wake","status","lock","unlock","enable-drive"].includes(stage)?stage:undefined,
       },"Vehicle command did not complete");
     }

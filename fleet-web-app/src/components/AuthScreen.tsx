@@ -9,28 +9,57 @@ import Image from "next/image";
 import { useState, type FormEvent } from "react";
 import { useAuth } from "@/lib/auth";
 
+type Tab = "signin" | "signup";
 
 export function AuthScreen() {
-  const { signIn } = useAuth();
+  const { signIn, signUp } = useAuth();
+  const [tab, setTab] = useState<Tab>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  function switchTab(next: Tab) {
+    if (busy) return;
+    setTab(next);
+    setPassword("");
+    setError(null);
+    setNotice(null);
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
     setError(null);
+    setNotice(null);
     setBusy(true);
     try {
-      const result = await signIn(email.trim(), password);
-      if (!result.ok) setError(result.error);
+      if (tab === "signin") {
+        const result = await signIn(email.trim(), password);
+        if (!result.ok) setError(result.error);
+      } else {
+        const result = await signUp(email.trim(), password);
+        if (!result.ok) setError(result.error);
+        else if (result.confirmationRequired) {
+          setTab("signin");
+          setPassword("");
+          setNotice("Check your email for a confirmation link. Once confirmed, sign in to Parle.");
+        }
+      }
     } catch {
-      setError("Sign-in failed. Please try again.");
+      setError(tab === "signin" ? "Sign-in failed. Please try again." : "Could not create your account. Please try again.");
     } finally {
       setBusy(false);
     }
   }
+
+  const tabClass = (active: boolean) =>
+    `flex-1 rounded-lg py-2.5 text-sm font-medium transition-colors ${
+      active
+        ? "bg-white text-accent-dark shadow-sm"
+        : "text-desat-7 hover:text-accent-dark"
+    }`;
 
   return (
     <main className="flex flex-1 items-center justify-center bg-desat-0 px-4 py-12">
@@ -45,18 +74,38 @@ export function AuthScreen() {
             priority
           />
           <p className="text-center text-sm text-desat-7">
-            Connect an approved Tesla for a controlled vehicle test.
+            Connect your Tesla or redeem a vehicle share code.
           </p>
         </div>
 
         <div className="rounded-2xl border border-desat-2 bg-white p-6 shadow-[0_13px_21px_rgba(211,164,255,0.06),0_6px_10px_rgba(211,164,255,0.05)]">
-          <h1 className="mb-4 text-xl font-bold text-accent-dark">Invited tester sign in</h1>
+          {/* Tabs */}
+          <div className="mb-6 flex gap-1 rounded-xl bg-desat-1 p-1">
+            <button
+              type="button"
+              disabled={busy}
+              className={tabClass(tab === "signin")}
+              onClick={() => switchTab("signin")}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              className={tabClass(tab === "signup")}
+              onClick={() => switchTab("signup")}
+            >
+              Create account
+            </button>
+          </div>
+
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             <label className="flex flex-col gap-1.5">
               <span className="text-sm font-medium text-accent-dark">Email</span>
               <input
                 type="email"
                 required
+                disabled={busy}
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -72,11 +121,12 @@ export function AuthScreen() {
               <input
                 type="password"
                 required
+                disabled={busy}
                 minLength={6}
-                autoComplete="current-password"
+                autoComplete={tab === "signin" ? "current-password" : "new-password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Your password"
+                placeholder={tab === "signup" ? "At least 6 characters" : "Your password"}
                 className="rounded-xl border border-desat-3 px-4 py-3 text-base text-accent-dark outline-none transition-colors placeholder:text-desat-4 focus:border-accent-primary"
               />
             </label>
@@ -89,12 +139,22 @@ export function AuthScreen() {
                 {error}
               </p>
             )}
+            {notice && (
+              <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+                {notice}
+              </p>
+            )}
+
             <button
               type="submit"
               disabled={busy}
               className="mt-1 rounded-xl bg-accent-dark py-3.5 text-base font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
             >
-              {busy ? "Please wait…" : "Sign in"}
+              {busy
+                ? "Please wait…"
+                : tab === "signin"
+                ? "Sign in"
+                : "Create account"}
             </button>
           </form>
         </div>

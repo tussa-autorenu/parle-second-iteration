@@ -22,6 +22,9 @@ export type ApiErrorReason =
   | "asleep_timeout"
   | "auth_error"
   | "command_rejected"
+  | "command_pending"
+  | "command_storage_unavailable"
+  | "command_denied"
   | "rate_limited"
   | "not_found"
   | "bad_request"
@@ -70,6 +73,12 @@ export function getReadableErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     const raw = error.message?.trim() ?? "";
     const lower = raw.toLowerCase();
+
+    // Preserve precise server-generated step/outcome diagnostics.
+    if (["command_denied", "command_pending", "command_storage_unavailable"].includes(error.reason) ||
+        (error.reason === "command_rejected" && lower.includes("unconfirmed"))) {
+      return raw || "The command could not be completed.";
+    }
 
     if (
       lower.includes("not supported") ||

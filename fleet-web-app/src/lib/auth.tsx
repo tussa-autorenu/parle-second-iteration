@@ -16,6 +16,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { registerAccount, type SignupResult } from "./signup";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase, SUPABASE_NOT_CONFIGURED_MESSAGE } from "./supabase";
 
@@ -28,6 +29,7 @@ type AuthContextValue = {
   isLoading: boolean;
   isAuthenticated: boolean;
   signIn: (email: string, password: string) => Promise<AuthResult>;
+  signUp: (email: string, password: string) => Promise<SignupResult>;
   signOut: () => Promise<void>;
 };
 
@@ -66,6 +68,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { ok: true };
   }
 
+  async function signUp(email: string, password: string): Promise<SignupResult> {
+    if (!supabase) return { ok: false, error: SUPABASE_NOT_CONFIGURED_MESSAGE };
+    return registerAccount(supabase.auth, email, password, window.location.origin);
+  }
+
   async function signOut(): Promise<void> {
     if (!supabase) return;
     await supabase.auth.signOut();
@@ -82,6 +89,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isLoading,
         isAuthenticated: user !== null,
         signIn,
+        signUp,
         signOut,
       }}
     >

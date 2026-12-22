@@ -1,6 +1,7 @@
 import type { AxiosInstance } from "axios";
 import pino from "pino";
 import { ApiError } from "../utils/errors.js";
+import { classifyCommandResponse } from "./commandResponse.js";
 
 export type TeslaOnline = "AWAKE" | "ASLEEP" | "OFFLINE" | "UNKNOWN";
 export type TeslaLock = "LOCKED" | "UNLOCKED" | "UNKNOWN";
@@ -313,10 +314,18 @@ export class TeslaApi {
     let lastRawError: unknown;
     try {
       const r = await activeClient.post(path, body ?? {}, { headers: reqHeaders });
-      if (!isWake && r.data?.response?.result !== true) {
-        // Missing/false confirmation is not proof of non-execution. Record
-        // status without exposing potentially sensitive upstream response data.
-        throw new ApiError(502, "command_rejected", "Tesla did not confirm the command.", {teslaStatus:r.status});
+      if (!isWake) {
+        const outcome = classifyCommandResponse(r.data);
+        if (outcome.kind === "refused") {
+          throw new ApiError(502, outcome.refusal.reason, outcome.refusal.message, {
+            teslaStatus: r.status, via, refusalCode: outcome.refusal.code,
+          });
+        }
+        if (outcome.kind === "uncertain") {
+          throw new ApiError(502, "command_rejected", "Tesla did not confirm the command.", {
+            teslaStatus: r.status, via, confirmation: outcome.confirmation,
+          });
+        }
       }
       return { teslaStatus: r.status, data: (r.data ?? {}) as JsonObject, via, authHeaderPresent };
     } catch (error) {
@@ -356,7 +365,8 @@ export class TeslaApi {
     if (
       combined.includes("vehicle command protocol") ||
       combined.includes("unsigned command") ||
-      combined.includes("unsigned_cmds_hardcoded")
+      combined.includes("unsigned_cmds_hardcoded") ||
+      combined.includes("unsigned_cmds_hardlocked")
     ) {
       throw new ApiError(502, "vcp_required",
         `Vehicle requires Tesla Vehicle Command Protocol for ${cmd}${detail}`, safeDetails(u, extras));
