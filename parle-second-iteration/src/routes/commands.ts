@@ -23,9 +23,8 @@ async function handleCommand(
   const requestId = body.requestId ?? req.requestId ?? randomUUID();
 
   try {
-    // All authorization (owner or active guest/renter), token handling, wake,
-    // VCP proxy auto-detect and auth-refresh retry live in the shared runner so
-    // the HTTP routes and the server-side End Ride lock behave identically.
+    // Linked accounts use the caller’s own Tesla grant. The runner selects
+    // the per-vehicle route and reserves each command before dispatch.
     const outcome = await runVehicleCommandForUser({
       triggeredBy,
       vehicleParamId: id,

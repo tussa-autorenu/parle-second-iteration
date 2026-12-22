@@ -20,12 +20,41 @@ export async function getAuthorizedVehicle(userId:string,id:string) {
 // Direct commands use the caller's own live Tesla inventory and OAuth grant.
 // Tesla verifies that same token for the actual command. The owner-only
 // drivers endpoint is not appropriate for a Tesla-authorized additional driver.
+// Resolve the previously synced local row using the verified Tesla identity.
+// Legacy local IDs need not be numeric Tesla IDs. Never create a second row
+// for the same VIN or silently choose between conflicting records: that could
+// lose the saved VCP setting or split the pending-command reservation.
+export async function findLinkedVehicleRecord(vehicle:TeslaVehicleSummary) {
+  const matches=await prisma.vehicle.findMany({
+    where:{OR:[
+      {id:vehicle.id},{teslaVehicleId:vehicle.id},
+      {vin:{equals:vehicle.vin,mode:"insensitive"}},
+    ]},
+    take:2,
+  });
+  if(matches.length>1) throw new ApiError(409,"command_storage_unavailable","Duplicate vehicle records must be reconciled before commands can run.");
+  const existing=matches[0];
+  if(existing && (existing.teslaVehicleId!==vehicle.id || existing.vin.toUpperCase()!==vehicle.vin.toUpperCase())) {
+    throw new ApiError(403,"access_denied","Vehicle identity mismatch.");
+  }
+  return existing??null;
+}
+
 async function mapVehicle(vehicle:TeslaVehicleSummary) {
-  const existing=await prisma.vehicle.findFirst({where:{id:vehicle.id,teslaVehicleId:vehicle.id}});
-  if(existing && existing.vin!==vehicle.vin) throw new ApiError(403,"access_denied","Vehicle identity mismatch.");
-  return existing??await prisma.vehicle.create({data:{
-    id:vehicle.id,teslaVehicleId:vehicle.id,vin:vehicle.vin,friendlyName:vehicle.displayName,
-  }});
+  const existing=await findLinkedVehicleRecord(vehicle);
+  if(existing) return existing;
+  try {
+    return await prisma.vehicle.create({data:{
+      id:vehicle.id,teslaVehicleId:vehicle.id,vin:vehicle.vin,friendlyName:vehicle.displayName,
+    }});
+  } catch(error) {
+    // A simultaneous action may have created the canonical row first.
+    if(error && typeof error==="object" && "code" in error && error.code==="P2002") {
+      const created=await findLinkedVehicleRecord(vehicle);
+      if(created) return created;
+    }
+    throw error;
+  }
 }
 
 export async function authorizeLinkedVehicleAction(userId:string,id:string) {

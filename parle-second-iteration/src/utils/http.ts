@@ -16,12 +16,14 @@ export function fail(reply: FastifyReply, err: unknown) {
       reply.log.warn({ reason: err.reason, teslaStatus: typeof teslaStatus === "number" ? teslaStatus : undefined },
         "Vehicle authorization denied");
     }
-    if (["command_pending","command_storage_unavailable","command_denied","command_rejected"].includes(err.reason)) {
-      const teslaStatus=err.details?.teslaStatus, databaseCode=err.details?.databaseCode, stage=err.details?.stage;
+    if (["command_pending","command_storage_unavailable","command_denied","command_rejected"].includes(err.reason) || err.details?.stage === "status") {
+      const teslaStatus=err.details?.teslaStatus, databaseCode=err.details?.databaseCode, stage=err.details?.stage, via=err.details?.via, upstreamReason=err.details?.upstreamReason;
       reply.log.warn({
         reason:err.reason,
         teslaStatus:typeof teslaStatus==="number"?teslaStatus:undefined,
         databaseCode:typeof databaseCode==="string"&&/^P\d{4}$/.test(databaseCode)?databaseCode:undefined,
+        via:via==="direct_fleet_rest"||via==="command_protocol_proxy"?via:undefined,
+        upstreamReason:typeof upstreamReason==="string"&&/^[a-z_]{1,64}$/.test(upstreamReason)?upstreamReason:undefined,
         stage:typeof stage==="string"&&["wake","status","lock","unlock","enable-drive"].includes(stage)?stage:undefined,
       },"Vehicle command did not complete");
     }

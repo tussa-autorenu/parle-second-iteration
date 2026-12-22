@@ -87,7 +87,11 @@ export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;comma
         while(Date.now()<deadline) {
           await sleep(config.wakePollIntervalMs);
           try { state=await t.getState(id); if(state.onlineStatus==="AWAKE") break; }
-          catch { /* bounded polling; never repeat a control command */ }
+          catch(error) {
+            // Only an asleep/unavailable response is expected during wake.
+            // Surface authorization and other failures immediately as before.
+            if(!(error instanceof ApiError && ["vehicle_asleep_or_offline","offline"].includes(error.reason))) throw error;
+          }
         }
       }
       if(state.onlineStatus!=="AWAKE") throw new ApiError(409,"asleep_timeout","Vehicle did not wake.");
@@ -103,6 +107,8 @@ export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;comma
     }
   } catch(error) {
     const reason=failureReason(error), httpStatus=upstreamStatus(error);
+    const via=error instanceof ApiError?error.details?.via:undefined;
+    const diagnostics={teslaStatus:httpStatus,stage,upstreamReason:reason,via};
     // Only an explicit client-side rejection is definitive once dispatched.
     // An acknowledged wake or unlock is not itself an unresolved operation;
     // for a multi-step Ready command, report that known partial result.
@@ -129,18 +135,18 @@ export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;comma
     const prefix=partial?`Tesla acknowledged ${confirmed.join(", ")}, but `:"";
     if(ambiguous) {
       const context=httpStatus!==null?`Tesla HTTP ${httpStatus}; ${reason}`:reason;
-      throw new ApiError(409,"command_rejected",`${prefix}the ${stage} command outcome is unconfirmed (${context}). Check the actual vehicle before issuing another command.`,{teslaStatus:httpStatus,stage});
+      throw new ApiError(409,"command_rejected",`${prefix}the ${stage} command outcome is unconfirmed (${context}). Check the actual vehicle before issuing another command.`,diagnostics);
     }
     if(rejected||partial) {
       const detail=httpStatus!==null?`Tesla HTTP ${httpStatus}; ${reason}`:reason;
       const nextRoute=vcpDetected?" Tesla requires signed commands for this vehicle; the requirement has been saved for future requests.":"";
-      throw new ApiError(409,"command_denied",`${prefix}${stage} did not complete (${detail}). No automatic retry was made.${nextRoute}`,{teslaStatus:httpStatus,stage});
+      throw new ApiError(409,"command_denied",`${prefix}${stage} did not complete (${detail}). No automatic retry was made.${nextRoute}`,diagnostics);
     }
     // The target command was never dispatched. Preserve useful typed feedback
     // while avoiding raw upstream strings or driver data.
     if(error instanceof ApiError) {
       if(["access_denied","owner_verification_failed","asleep_timeout"].includes(error.reason)) throw error;
-      throw new ApiError(error.statusCode,error.reason,"Could not complete the pre-command vehicle check.",{teslaStatus:httpStatus,stage});
+      throw new ApiError(error.statusCode,error.reason,`Could not complete the pre-command vehicle check (${httpStatus!==null?"Tesla HTTP "+httpStatus+"; ":""}${reason}). No target command was sent.`,diagnostics);
     }
     throw new ApiError(502,"command_denied","Could not complete the pre-command vehicle check. No target command was sent.",{stage});
   }

@@ -162,6 +162,7 @@ export async function sharedCommand(userId:string,id:string,command:GuestCommand
   const {grant,auth}=await authorizeGuest(userId,id,command);
   const token=auth.tokenResult.accessToken,proxy=createTeslaProxyClient(token);
   const tesla=new TeslaApi(createTeslaClient(token),proxy,auth.vehicle.vin,token);
+  let currentToken=token;
   // Shared drivers use the same capability-based route as linked accounts.
   tesla.commandMode=auth.dbVehicle.vcpRequired === true && proxy
     ? "command_protocol_proxy" : "direct_fleet_rest";
@@ -171,7 +172,13 @@ export async function sharedCommand(userId:string,id:string,command:GuestCommand
     beforeDispatch:async()=>{
       const fresh=await authorizeGuest(userId,id,command);
       if(fresh.grant.accountId!==grant.accountId || fresh.grant.vin!==grant.vin ||
-        fresh.grant.vehicleId!==grant.vehicleId || fresh.auth.tokenResult.accessToken!==token) throw denied();
+        fresh.grant.vehicleId!==grant.vehicleId || fresh.auth.dbVehicle.id!==auth.dbVehicle.id) throw denied();
+      // A normal refresh of the same owner account is not a revoked share.
+      // Forward the newly verified token to both clients before this step.
+      if(fresh.auth.tokenResult.accessToken!==currentToken) {
+        currentToken=fresh.auth.tokenResult.accessToken;
+        tesla.refreshAuthHeader(currentToken);
+      }
     },
   });
   return {...result,command,requestId,role:"guest"};

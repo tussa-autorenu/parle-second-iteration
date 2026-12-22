@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 const m=vi.hoisted(()=>({
   authGet:vi.fn(),ownerCheck:vi.fn(),create:vi.fn(),findFirst:vi.fn(),findMany:vi.fn(),updateMany:vi.fn(),
   grantCreate:vi.fn(),grantFind:vi.fn(),grantList:vi.fn(),grantUpdate:vi.fn(),account:vi.fn(),
-  transaction:vi.fn(),run:vi.fn(),state:vi.fn(),
+  transaction:vi.fn(),run:vi.fn(),state:vi.fn(),refreshHeader:vi.fn(),
 }));
 vi.mock("axios",async orig=>({...await orig<typeof import("axios")>(),default:{get:m.authGet,create:vi.fn()}}));
 vi.mock("../src/db/prisma.js",()=>({prisma:{
@@ -13,11 +13,11 @@ vi.mock("../src/db/prisma.js",()=>({prisma:{
   teslaAccount:{findUnique:m.account},
   $transaction:m.transaction,
 }}));
-vi.mock("../src/services/testVehicleAuthorization.js",()=>({authorizeOwnerVehicleAction:m.ownerCheck,authorizeLinkedVehicleAction:vi.fn(),getAuthorizedVehicle:vi.fn()}));
+vi.mock("../src/services/testVehicleAuthorization.js",()=>({authorizeOwnerVehicleAction:m.ownerCheck,authorizeLinkedVehicleAction:vi.fn(),getAuthorizedVehicle:vi.fn(),findLinkedVehicleRecord:vi.fn()}));
 vi.mock("../src/services/commandService.js",()=>({runCommand:m.run}));
 vi.mock("../src/services/teslaAccountService.js",()=>({getUserAccessToken:vi.fn(),fetchUserVehicles:vi.fn(),getTeslaLinkStatus:vi.fn()}));
 vi.mock("../src/clients/teslaClient.js",()=>({createTeslaClient:vi.fn(),createTeslaProxyClient:vi.fn()}));
-vi.mock("../src/tesla/teslaApi.js",()=>({TeslaApi:class{getState=m.state}}));
+vi.mock("../src/tesla/teslaApi.js",()=>({TeslaApi:class{getState=m.state;refreshAuthHeader=m.refreshHeader}}));
 const OWNER="owner", GUEST="guest", OTHER="other", EMAIL="guest@example.com", VIN="5YJ3E1EA0JF000001", ACCOUNT="connection";
 const SESSION="b0b00000-0000-4000-8000-000000000001";
 const headers=(id:string)=>({authorization:"Bearer e30."+Buffer.from(JSON.stringify({sub:id,role:"authenticated",session_id:SESSION})).toString("base64url")+".signature"});
@@ -126,6 +126,26 @@ describe("owner-issued sharing",()=>{
     expect(m.run).toHaveBeenCalledWith(expect.objectContaining({
       tesla:expect.objectContaining({commandMode:vcpRequired===true?"command_protocol_proxy":"direct_fleet_rest"}),
     }));
+  });
+  it("forwards a refreshed token for the same verified owner connection before dispatch",async()=>{
+    const id=await setup(true);
+    m.run.mockImplementationOnce(async(p)=>{
+      ownerAuth.tokenResult={...ownerAuth.tokenResult,accessToken:"refreshed-owner-token"};
+      await p.beforeDispatch();
+      return {result:"SUCCESS"};
+    });
+    expect((await command(id)).statusCode).toBe(200);
+    expect(m.refreshHeader).toHaveBeenCalledWith("refreshed-owner-token");
+  });
+  it("still blocks dispatch if the mapped vehicle record changes",async()=>{
+    const id=await setup(true);
+    m.run.mockImplementationOnce(async(p)=>{
+      ownerAuth={...ownerAuth,dbVehicle:{id:"other-record"}};
+      await p.beforeDispatch();
+      return {result:"SUCCESS"};
+    });
+    expect((await command(id)).statusCode).toBe(403);
+    expect(m.refreshHeader).not.toHaveBeenCalled();
   });
   it("allows wake and unlock but denies driving when not authorized",async()=>{
     const id=await setup(false);

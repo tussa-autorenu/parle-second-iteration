@@ -114,6 +114,31 @@ describe("one-shot command safety",()=>{
    expect(tesla.enableDrive).not.toHaveBeenCalled();
    expect(tesla.wake).not.toHaveBeenCalled();
  });
+ it("surfaces an auth rejection during wake polling without sending unlock",async()=>{
+   const {ApiError}=await import("../src/utils/errors.js");
+   const {config}=await import("../src/config/env.js");
+   const previous=config.wakePollIntervalMs;
+   config.wakePollIntervalMs=1;
+   try {
+     tesla.getState.mockResolvedValueOnce({onlineStatus:"ASLEEP"}).mockRejectedValueOnce(new ApiError(502,"auth_expired_or_invalid","private text",{teslaStatus:403}));
+     await expect(runCommand(p)).rejects.toMatchObject({reason:"auth_expired_or_invalid",message:expect.stringContaining("Tesla HTTP 403")});
+     expect(tesla.wake).toHaveBeenCalledTimes(1);
+     expect(tesla.unlock).not.toHaveBeenCalled();
+     expect(m.update).toHaveBeenCalledWith({where:{id:"reservation"},data:{result:"FAIL",errorReason:"auth_expired_or_invalid",teslaStatus:403}});
+   } finally {config.wakePollIntervalMs=previous;}
+ });
+ it("continues polling expected asleep responses then sends the requested command once",async()=>{
+   const {ApiError}=await import("../src/utils/errors.js");
+   const {config}=await import("../src/config/env.js");
+   const previous=config.wakePollIntervalMs;
+   config.wakePollIntervalMs=1;
+   try {
+     tesla.getState.mockResolvedValueOnce({onlineStatus:"ASLEEP"}).mockRejectedValueOnce(new ApiError(502,"vehicle_asleep_or_offline","still asleep",{teslaStatus:408})).mockResolvedValueOnce({onlineStatus:"AWAKE"});
+     await expect(runCommand(p)).resolves.toMatchObject({result:"SUCCESS"});
+     expect(tesla.wake).toHaveBeenCalledTimes(1);
+     expect(tesla.unlock).toHaveBeenCalledTimes(1);
+   } finally {config.wakePollIntervalMs=previous;}
+ });
  it("timeout is not retried; pending reservation remains",async()=>{
    tesla.unlock.mockRejectedValue(new Error("timeout"));
    await expect(runCommand(p)).rejects.toMatchObject({statusCode:409});

@@ -9,7 +9,7 @@ vi.mock("axios",async(importOriginal)=>({...await importOriginal<typeof import("
 vi.mock("../src/db/prisma.js",()=>({prisma:{
  teslaOAuthSession:{create:mock.sessionCreate,findUnique:mock.sessionFind,deleteMany:mock.sessionDelete},
  teslaAccount:{upsert:mock.accountUpsert,deleteMany:mock.accountDelete},
- vehicle:{findFirst:mock.vehicleFind,create:mock.vehicleCreate},
+ vehicle:{findMany:mock.vehicleFind,create:mock.vehicleCreate},
  commandLog:{findMany:mock.logFind},
 }}));
 vi.mock("../src/services/teslaAccountService.js",()=>({
@@ -39,7 +39,7 @@ beforeEach(()=>{
  });
  mock.token.mockResolvedValue({ok:true,accessToken:"per-user-token",expiresAt:new Date(Date.now()+100000),refreshed:false});
  mock.inventory.mockResolvedValue([{id:"123",vin:VIN,displayName:"Test car",state:"online"},{id:"456",vin:OTHER,displayName:"Other",state:"online"}]);
- mock.vehicleFind.mockResolvedValue({id:"123",vin:VIN});
+ mock.vehicleFind.mockResolvedValue([{id:"123",teslaVehicleId:"123",vin:VIN}]);
  mock.logFind.mockResolvedValue([]);
  mock.sessionCreate.mockImplementation(async({data})=>{stateRows.set(data.state,data);return data});
  mock.sessionFind.mockImplementation(async({where})=>stateRows.get(where.state));
@@ -128,7 +128,7 @@ describe("linked Tesla owner and authorized-driver routes",()=>{
    expect(mock.runCommand).toHaveBeenCalledTimes(1);
  });
  it.each([null,false,true])("uses stored VCP capability %s rather than a global proxy switch",async(vcpRequired)=>{
-   mock.vehicleFind.mockResolvedValue({id:"123",vin:VIN,vcpRequired});
+   mock.vehicleFind.mockResolvedValue([{id:"123",teslaVehicleId:"123",vin:VIN,vcpRequired}]);
    mock.clientCreate.mockReturnValue({});
    mock.runCommand.mockResolvedValue({result:"SUCCESS"});
    const r=await app.inject({method:"POST",url:"/vehicles/123/unlock",headers:auth(B)});
@@ -136,6 +136,25 @@ describe("linked Tesla owner and authorized-driver routes",()=>{
    expect(mock.runCommand).toHaveBeenCalledWith(expect.objectContaining({
      tesla:expect.objectContaining({commandMode:vcpRequired===true?"command_protocol_proxy":"direct_fleet_rest"}),
    }));
+ });
+ it("reuses a legacy local vehicle ID, capability and command history",async()=>{
+   mock.vehicleFind.mockResolvedValue([{id:"legacy-local",teslaVehicleId:"123",vin:VIN,vcpRequired:true}]);
+   mock.clientCreate.mockReturnValue({});
+   mock.runCommand.mockResolvedValue({result:"SUCCESS"});
+   expect((await app.inject({method:"POST",url:"/vehicles/123/unlock",headers:auth(B)})).statusCode).toBe(200);
+   expect(mock.runCommand).toHaveBeenCalledWith(expect.objectContaining({
+     vehicleId:"legacy-local",teslaVehicleId:"123",tesla:expect.objectContaining({commandMode:"command_protocol_proxy"}),
+   }));
+   expect(mock.vehicleCreate).not.toHaveBeenCalled();
+   expect((await app.inject({url:"/logs/commands?vehicleId=123",headers:auth(B)})).statusCode).toBe(200);
+   expect(mock.logFind).toHaveBeenCalledWith(expect.objectContaining({where:{vehicleId:"legacy-local",triggeredBy:B}}));
+ });
+ it("fails closed rather than splitting the pending-command gate across duplicate VIN records",async()=>{
+   mock.vehicleFind.mockResolvedValue([{id:"123",teslaVehicleId:"123",vin:VIN},{id:"legacy",teslaVehicleId:"123",vin:VIN}]);
+   const r=await app.inject({method:"POST",url:"/vehicles/123/unlock",headers:auth(B)});
+   expect(r.statusCode).toBe(409);
+   expect(mock.runCommand).not.toHaveBeenCalled();
+   expect(mock.vehicleCreate).not.toHaveBeenCalled();
  });
  it("still requires owner proof to share a vehicle that a driver can control directly",async()=>{
    mock.ownerGet.mockResolvedValue({status:403});
@@ -150,7 +169,7 @@ describe("linked Tesla owner and authorized-driver routes",()=>{
    expect(mock.runCommand).not.toHaveBeenCalled();
  });
  it("denies commands if the saved vehicle identity differs from Tesla's inventory",async()=>{
-   mock.vehicleFind.mockResolvedValue({id:"123",vin:OTHER});
+   mock.vehicleFind.mockResolvedValue([{id:"123",teslaVehicleId:"123",vin:OTHER}]);
    expect((await app.inject({method:"POST",url:"/vehicles/123/unlock",headers:auth(B)})).statusCode).toBe(403);
    expect(mock.runCommand).not.toHaveBeenCalled();
  });
