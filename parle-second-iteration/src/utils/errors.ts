@@ -7,6 +7,7 @@ export type ErrorReason =
   | "not_found"
   | "bad_request"
   | "access_denied"
+  | "owner_verification_failed"
   | "tesla_error"
   | "tesla_auth_error"
   | "tesla_pairing_required"

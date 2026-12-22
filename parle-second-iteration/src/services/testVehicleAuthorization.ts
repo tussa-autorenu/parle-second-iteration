@@ -32,14 +32,14 @@ export async function authorizeVehicleAction(userId:string,id:string,_command:st
       },
     );
     if ([401, 403, 404].includes(ownerCheck.status)) {
-      throw new ApiError(403,"access_denied","Tesla vehicle owner authorization is required.");
+      throw new ApiError(403,"owner_verification_failed",`Tesla ownership verification was rejected (Tesla HTTP ${ownerCheck.status}). No vehicle command was sent.`,{teslaStatus:ownerCheck.status});
     }
     if (ownerCheck.status !== 200) {
-      throw new ApiError(502,"tesla_upstream_error","Could not verify Tesla vehicle ownership; action denied.");
+      throw new ApiError(502,"owner_verification_failed",`Tesla ownership verification could not complete (Tesla HTTP ${ownerCheck.status}). No vehicle command was sent.`,{teslaStatus:ownerCheck.status});
     }
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    throw new ApiError(502,"tesla_upstream_error","Could not verify Tesla vehicle ownership; action denied.");
+    throw new ApiError(502,"owner_verification_failed","Could not reach Tesla for ownership verification. No vehicle command was sent.");
   }
   // Build canonical storage mapping from Tesla's freshly verified inventory.
   const existing=await prisma.vehicle.findFirst({where:{id:vehicle.id,teslaVehicleId:vehicle.id}});

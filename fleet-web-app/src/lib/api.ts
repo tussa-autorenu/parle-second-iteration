@@ -26,6 +26,7 @@ export type ApiErrorReason =
   | "not_found"
   | "bad_request"
   | "access_denied"
+  | "owner_verification_failed"
   | "tesla_error"
   | "tesla_auth_error"
   | "tesla_pairing_required"
@@ -86,8 +87,10 @@ export function getReadableErrorMessage(error: unknown): string {
         return "We couldn’t reach Parlé. Check your connection and try again.";
       case "auth_error":
         return "Parlé couldn’t authenticate this request. Sign in again or contact support.";
+      case "owner_verification_failed":
+        return raw || "Tesla ownership verification failed. No vehicle command was sent.";
       case "access_denied":
-        return "You don’t have permission to control this vehicle, or the temporary access has expired.";
+        return raw || "You don’t have permission to control this vehicle, or the temporary access has expired.";
       case "tesla_auth_error":
       case "auth_expired_or_invalid":
         return "Your Tesla connection has expired. Reconnect Tesla and try again.";

@@ -9,6 +9,13 @@ export function ok(reply: FastifyReply, data: unknown, statusCode = 200) {
 export function fail(reply: FastifyReply, err: unknown) {
   // Known, expected failures — return the structured envelope the clients parse.
   if (err instanceof ApiError) {
+    // Log only app-defined reasons and the numeric Tesla status; never upstream
+    // response bodies, driver records, VINs, identities, or authorization headers.
+    if (err.reason === "owner_verification_failed" || err.reason === "access_denied") {
+      const teslaStatus = err.details?.teslaStatus;
+      reply.log.warn({ reason: err.reason, teslaStatus: typeof teslaStatus === "number" ? teslaStatus : undefined },
+        "Vehicle authorization denied");
+    }
     return reply.code(err.statusCode).send({
       ok: false,
       error: { reason: err.reason, message: err.reason === "command_rejected" ? err.message : err.reason.startsWith("tesla_") || err.reason === "generic_tesla_upstream_error" ? "Tesla request failed. Check connection and vehicle state." : err.message, details: null }

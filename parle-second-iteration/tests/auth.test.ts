@@ -96,13 +96,19 @@ describe("secure owner test routes",()=>{
    expect(mock.ownerGet).not.toHaveBeenCalled();
  });
  it.each([401,403,404,429,503])("denies physical command when Tesla owner check returns %s",async(status)=>{
-   mock.ownerGet.mockResolvedValueOnce({status});
-   expect((await app.inject({method:"POST",url:"/vehicles/123/unlock",headers:auth()})).statusCode).toBe(status===401||status===403||status===404?403:502);
+   mock.ownerGet.mockResolvedValueOnce({status,data:{privateDriverData:"not for frontend"}});
+   const r=await app.inject({method:"POST",url:"/vehicles/123/unlock",headers:auth()});
+   expect(r.statusCode).toBe(status===401||status===403||status===404?403:502);
+   expect(r.json().error).toMatchObject({reason:"owner_verification_failed",message:expect.stringContaining("Tesla HTTP "+status),details:null});
+   expect(r.body).not.toContain("privateDriverData");
    expect(mock.runCommand).not.toHaveBeenCalled();
  });
  it("denies commands when owner check is unavailable",async()=>{
-   mock.ownerGet.mockRejectedValueOnce(new Error("offline"));
-   expect((await app.inject({method:"POST",url:"/vehicles/123/unlock",headers:auth()})).statusCode).toBe(502);
+   mock.ownerGet.mockRejectedValueOnce(new Error("private upstream error"));
+   const r=await app.inject({method:"POST",url:"/vehicles/123/unlock",headers:auth()});
+   expect(r.statusCode).toBe(502);
+   expect(r.json().error).toMatchObject({reason:"owner_verification_failed",message:expect.stringContaining("No vehicle command was sent")});
+   expect(r.body).not.toContain("private upstream error");
    expect(mock.runCommand).not.toHaveBeenCalled();
  });
  it("lets the verified Tesla owner reach the command runner without hardcoded VINs",async()=>{
