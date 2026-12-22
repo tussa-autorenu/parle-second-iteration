@@ -9,6 +9,7 @@ import { config, validateTestDeployment } from "./config/env.js";
 import { authPlugin } from "./middleware/auth.js";
 import { vehiclesRoutes } from "./routes/vehicles.js";
 import { commandsRoutes } from "./routes/commands.js";
+import { shareRoutes } from "./routes/share.js";
 import { logsRoutes } from "./routes/logs.js";
 import { teslaAuthRoutes } from "./routes/teslaAuth.js";
 import { fail, ok } from "./utils/http.js";
@@ -36,11 +37,12 @@ export async function buildApp() {
     root:path.join(__dirname,"..","public",".well-known","appspecific"),
     prefix:"/.well-known/appspecific/", decorateReply:false, list:false,
   });
-  app.get("/healthz", async (_req,reply)=>ok(reply,{status:"secure-test",ownerOnly:true}));
+  app.get("/healthz", async (_req,reply)=>ok(reply,{status:"secure-test",ownerOnly:false,temporarySharing:true}));
   await app.register(teslaAuthRoutes);
   await app.register(vehiclesRoutes);
   await app.register(commandsRoutes);
   await app.register(logsRoutes);
-  // These historical feature paths are deliberately not registered in this test build.
+  await app.register(shareRoutes);
+  // Public rental claims and other historical feature paths remain disabled.
   return app;
 }

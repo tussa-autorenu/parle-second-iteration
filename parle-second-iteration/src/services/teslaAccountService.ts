@@ -24,7 +24,7 @@ export interface TeslaVehicleSummary {
 }
 
 export type AccessTokenResult =
-  | { ok: true; accessToken: string; refreshed: boolean; expiresAt: Date }
+  | { ok: true; accountId: string; accessToken: string; refreshed: boolean; expiresAt: Date }
   | { ok: false; reason: "not_linked" | "refresh_failed" };
 
 // ── Private types (Tesla API responses) ───────────────────
@@ -120,7 +120,7 @@ export async function getUserAccessToken(
 ): Promise<AccessTokenResult> {
   const account = await prisma.teslaAccount.findUnique({
     where: { userId },
-    select: { accessToken: true, refreshToken: true, expiresAt: true },
+    select: { id: true, accessToken: true, refreshToken: true, expiresAt: true },
   });
 
   if (!account) {
@@ -129,14 +129,14 @@ export async function getUserAccessToken(
 
   // Token still valid with enough remaining lifetime
   if (account.expiresAt.getTime() > Date.now() + TOKEN_EXPIRY_BUFFER_MS) {
-    try { return { ok: true, accessToken: openToken(account.accessToken,userId,"access"), refreshed: false, expiresAt: account.expiresAt }; }
+    try { return { ok: true, accountId: account.id, accessToken: openToken(account.accessToken,userId,"access"), refreshed: false, expiresAt: account.expiresAt }; }
     catch { return {ok:false,reason:"refresh_failed"}; }
   }
 
   // Token expired or near-expiry — proactively refresh
   const refreshResult = await refreshAccessToken(userId, account.refreshToken);
   if (refreshResult) {
-    return { ok: true, accessToken: refreshResult.accessToken, refreshed: true, expiresAt: refreshResult.expiresAt };
+    return { ok: true, accountId: account.id, accessToken: refreshResult.accessToken, refreshed: true, expiresAt: refreshResult.expiresAt };
   }
 
   return { ok: false, reason: "refresh_failed" };

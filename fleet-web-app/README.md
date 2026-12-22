@@ -1,6 +1,6 @@
 # Parle isolated Tesla test dashboard
 
-Owner-only test version of the original fleet dashboard. Uses the verified Supabase user session for each backend call. Only vehicles returned by the owner's linked Tesla account and explicitly approved by the backend can be displayed or controlled. Guest access, rentals, sharing, and public fleet publishing remain disabled.
+Secured test version of the original fleet dashboard. Uses the verified Supabase user session for each backend call. Owners can issue single-use guest codes in Access, specifying the guest account, duration and whether keyless driving is permitted. Guests can redeem codes without linking Tesla, and owners can revoke access. Public rentals and fleet publishing remain disabled.
 
 Deploy the existing Vercel project from the restored `fleet-web-app` branch, root directory `fleet-web-app`, Next.js framework. Build `npm ci && npm run build`. Set:
 

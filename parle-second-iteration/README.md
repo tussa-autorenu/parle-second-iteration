@@ -1,6 +1,6 @@
 # Parle isolated Tesla test backend
 
-**Owner-only test candidate. Never reactivate the prior API with its insecure authentication.** This branch restores live owner-only Tesla connectivity; the shared keys, client-supplied identity header, sharing/rentals and public fleet publishing are no longer part of the runtime. The mobile branch remains retired.
+**Secured test candidate. Never reactivate the prior API with its insecure authentication.** This branch restores live Tesla connectivity and owner-issued, temporary guest access. Shared API key authentication, client-supplied identity headers, public rentals and public fleet publishing remain disabled. The mobile branch remains retired.
 
 ## Deployment gates
 
@@ -32,7 +32,11 @@
 | TESLA_REDIRECT_URI | https://YOUR-APP-RUNNER-DOMAIN/auth/tesla/callback (must exactly match Tesla registration) |
 | TESLA_COMMAND_PROXY_URL | Restricted HTTPS URL of the official command signing proxy, if required |
 
-Neither `PARLE_API_KEY` nor `PARLE_EXTERNAL_API_KEY` authorizes an HTTP caller. The internal key may derive the encryption key only. Never set a global Tesla bearer token or Supabase service-role key for browser use. Supabase login bearer tokens are checked against the configured Auth service on every protected request. Tesla OAuth uses session-bound, one-use state and encrypted PKCE verifiers; Tesla tokens are encrypted with a separate server-only key. Every vehicle action, detail or log lookup requires a current per-user Tesla inventory match and valid VIN. Physical commands additionally require a successful Tesla owner-only drivers endpoint check; if ownership cannot be confirmed, commands are denied. Logs are scoped to the verified user.
+Neither `PARLE_API_KEY` nor `PARLE_EXTERNAL_API_KEY` authorizes an HTTP caller. The internal key may derive the encryption key only. Never set a global Tesla bearer token or Supabase service-role key for browser use. Supabase login bearer tokens are checked against the configured Auth service on every protected request. Tesla OAuth uses session-bound, one-use state and encrypted PKCE verifiers; Tesla tokens are encrypted with a separate server-only key. Every owner vehicle action, detail or log lookup requires a current per-user Tesla inventory match and valid VIN. Physical commands additionally require a successful Tesla owner-only drivers endpoint check; if ownership cannot be confirmed, commands are denied. Logs are scoped to the verified user. Guest access uses separate, authenticated share routes and checks the owner’s current connection and ownership before dispatch.
+
+### Temporary code sharing
+
+In the web Access page, the owner selects an owned vehicle, the intended guest's confirmed Parle account email, a duration, and whether to allow keyless driving. Send the new 20-character code privately; it is single-use, valid for 15 minutes, and cannot be retrieved after creation. The guest signs into the named account and redeems it without a Tesla connection. The grant expires at the owner-selected duration after redemption (up to one week). Status, wake, lock and unlock are available; enable-drive is allowed only with explicit owner consent. The owner can cancel an invite or revoke a grant; the guest can end access. Revocation and expiry deny new commands, but do not stop a car in motion or undo an already accepted Tesla authorization. Reconnecting the owner's Tesla account invalidates its prior grants. Legacy codes and grants are not accepted. Supabase email verification must remain enabled, and sharing tables must remain private using the existing migrations. No new DB schema or environment variables are required.
 
 Commands reserve a database row before any upstream control operation, one pending command per vehicle. An ambiguous result leaves that row PENDING and blocks further controls. Do not blindly retry. A test administrator must physically verify the vehicle and inspect the recorded outcome before marking a pending row SUCCESS or FAIL; never clear an unresolved pending row just to bypass the gate.
 

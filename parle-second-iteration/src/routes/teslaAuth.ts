@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import axios from "axios";
 import { z } from "zod";
 import { prisma } from "../db/prisma.js";
@@ -81,7 +81,7 @@ export async function teslaAuthRoutes(app: FastifyInstance) {
       });
       const token=z.object({access_token:z.string().min(1),refresh_token:z.string().min(1),expires_in:z.coerce.number().positive().finite()}).parse(response.data);
       const data={accessToken:sealToken(token.access_token,userId,"access"),refreshToken:sealToken(token.refresh_token,userId,"refresh"),expiresAt:new Date(Date.now()+token.expires_in*1000)};
-      await prisma.teslaAccount.upsert({where:{userId},update:data,create:{userId,...data}});
+      await prisma.teslaAccount.upsert({where:{userId},update:{...data,id:randomUUID()},create:{userId,...data}});
       return ok(reply,{linked:true});
     } catch {
       // Never serialize upstream errors, headers, OAuth codes or token bodies.

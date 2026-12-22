@@ -9,6 +9,7 @@ declare module "fastify" {
   interface FastifyRequest {
     triggeredBy?: string;
     sessionId?: string;
+    verifiedEmail?: string | null;
     requestId?: string;
   }
 }
@@ -22,11 +23,12 @@ export const authPlugin: FastifyPluginAsync = fp(async (app) => {
     reply.header("Cache-Control", "no-store");
     req.requestId = randomUUID();
     if (isPublic(req)) return;
-    const { userId, sessionId } = await verifySupabaseAccessToken(extractBearerToken(req.headers.authorization));
+    const { userId, sessionId, email } = await verifySupabaseAccessToken(extractBearerToken(req.headers.authorization));
     if (config.allowedUsers.size > 0 && !config.allowedUsers.has(userId)) {
       throw new ApiError(403, "access_denied", "This user is not authorized for the isolated vehicle test.");
     }
     req.triggeredBy = userId;
     req.sessionId = sessionId;
+    req.verifiedEmail = email;
   });
 });

@@ -3,20 +3,11 @@ import { config } from "../config/env.js";
 import { ApiError } from "../utils/errors.js";
 
 /**
- * Verify a Supabase user access token (a JWT issued by Supabase Auth) and return
- * the authenticated user's id. Used by the public-vehicle claim / end-ride flow
- * so the renter's identity is derived from a VERIFIED token — never from a
- * client-supplied header (`x-triggered-by`) alone.
- *
- * We verify by calling Supabase Auth's `GET /auth/v1/user` with the caller's
- * bearer token plus the project anon key. This reuses `axios` (already a
- * dependency) and Supabase's own validation — no new package and no service-role
- * key are introduced. The returned `id` is the same `auth.uid()` the fleet web
- * app stores as `owner_user_id` and the mobile app sends as `x-triggered-by`.
- *
- * Never logs tokens.
+ * Verify a Supabase session against the configured Auth service. The returned
+ * user ID and confirmed email come from Supabase, never a client identity header.
+ * The publishable/anon key is used only to query Auth, not to authorize commands.
+ * Never log tokens.
  */
-
 export interface SupabaseUser {
   userId: string;
   email: string | null;
@@ -26,6 +17,7 @@ export interface SupabaseUser {
 interface SupabaseUserResponse {
   id?: string;
   email?: string | null;
+  email_confirmed_at?: string | null;
 }
 
 /** Pull a raw bearer token out of an Authorization header value. */
@@ -99,7 +91,7 @@ export async function verifySupabaseAccessToken(
         typeof claims.session_id !== "string" || !/^[0-9a-f-]{36}$/i.test(claims.session_id)) {
       throw new ApiError(401, "auth_error", "A verified user session is required.");
     }
-    return { userId, sessionId: claims.session_id, email: res.data?.email ?? null };
+    return { userId, sessionId: claims.session_id, email: res.data?.email_confirmed_at ? res.data.email?.trim().toLowerCase() ?? null : null };
   } catch (err) {
     if (err instanceof ApiError) throw err;
     const status = err instanceof AxiosError ? err.response?.status ?? null : null;

@@ -672,3 +672,32 @@ export function readyVehicle(
   return api.readyVehicle(vehicleId, userId);
 }
 
+
+// Owner-issued, account-bound, time-limited access. Guests use separate routes
+// and never receive the owner's Tesla credentials or owner API permissions.
+export type ShareInvite = {
+  id: string; vehicleId: string; friendlyName: string | null; guestEmail: string;
+  minutes: number; expiresAt: string; allowDrive: boolean;
+};
+export type SharedGrant = {
+  id: string; vehicleId: string; friendlyName: string | null; guestEmail: string;
+  startsAt: string; expiresAt: string; permissions: VehiclePermissions;
+};
+export type SharedAccessList = { invites: ShareInvite[]; asOwner: SharedGrant[]; asGuest: SharedGrant[] };
+export type GuestCommand = "wake" | "lock" | "unlock" | "enable-drive";
+export type SharedStatus = Pick<VehicleStatus, "state" | "batteryLevel" | "isLocked">;
+export const sharing = {
+  list: (userId: string) => request<SharedAccessList>("/share/access", { userId }),
+  create: (userId: string, body: { vehicleId: string; guestEmail: string; minutes: number; allowDrive: boolean }) =>
+    request<ShareInvite & { code: string }>("/share/codes", { userId, method: "POST", body }),
+  redeem: (userId: string, code: string) =>
+    request<SharedGrant>("/share/redeem", { userId, method: "POST", body: { code } }),
+  cancel: (userId: string, id: string) =>
+    request(`/share/codes/${encodeURIComponent(id)}/cancel`, { userId, method: "POST" }),
+  revoke: (userId: string, id: string) =>
+    request(`/share/access/${encodeURIComponent(id)}/revoke`, { userId, method: "POST" }),
+  status: (userId: string, id: string) =>
+    request<SharedStatus>(`/share/access/${encodeURIComponent(id)}/status`, { userId }),
+  command: (userId: string, id: string, command: GuestCommand) =>
+    request(`/share/access/${encodeURIComponent(id)}/command`, { userId, method: "POST", body: { command, requestId: randomRequestId() } }),
+};

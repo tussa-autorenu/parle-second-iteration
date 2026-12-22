@@ -25,6 +25,7 @@ import {
   type TeslaStatus,
   type Vehicle,
 } from "@/lib/api";
+import { SharePanel } from "./SharePanel";
 import { VehicleControlCard } from "./VehicleControlCard";
 
 type Banner = { kind: "success" | "error"; text: string } | null;
@@ -48,7 +49,7 @@ const PAGE_META: Record<Page, { title: string; subtitle: string }> = {
   },
   access: {
     title: "Access",
-    subtitle: "Temporary access is suspended during owner testing.",
+    subtitle: "Create or redeem a ride-share code.",
   },
   book: {
     title: "Book a ride",
@@ -85,7 +86,7 @@ const TUTORIAL_STEPS: TutorialStep[] = [
     page: "access",
     eyebrow: "Step 4",
     title: "Share temporary access",
-    body: "Temporary access is disabled while the owner-only controls are being tested.",
+    body: "Generate a temporary code for a guest or redeem one. Choose whether the guest can drive.",
   },
   {
     page: "book",
@@ -346,7 +347,7 @@ export function Dashboard() {
   }[] = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
     { id: "fleet", label: "Fleet", icon: Car },
-    { id: "access", label: "Access", icon: KeyRound, comingSoon: true },
+    { id: "access", label: "Access", icon: KeyRound },
     { id: "book", label: "Book a ride", icon: BookOpen, comingSoon: true },
   ];
 
@@ -732,8 +733,8 @@ export function Dashboard() {
           />
           <SummaryCard
             label="Temporary access"
-            value="Disabled"
-            detail="Owner-only testing"
+            value="Ride-share"
+            detail="Owner-issued codes"
           />
           <SummaryCard
             label="Bookings"
@@ -753,13 +754,14 @@ export function Dashboard() {
                   Quick access
                 </p>
                 <h2 className="mt-1 text-base font-bold text-accent-dark">
-                  Vehicle sharing disabled
+                  Have a ride-share code?
                 </h2>
               </div>
               <KeyRound size={20} className="text-accent-primary" />
             </div>
 
-            <p className="text-sm text-desat-7">Only the linked owner can control a vehicle during this test.</p>
+            <p className="text-sm text-desat-7">Redeem an owner-issued code to access a shared Tesla, or create a code for your guest.</p>
+            <button type="button" onClick={() => setPage("access")} className="mt-4 rounded-xl bg-accent-dark px-4 py-2.5 text-sm font-semibold text-white">Share or redeem code</button>
           </section>
         </div>
 
@@ -809,10 +811,7 @@ export function Dashboard() {
 
   function renderAccessPage() {
     return (
-      <section className="rounded-[22px] border border-desat-2 bg-white p-6">
-        <h2 className="text-lg font-bold text-accent-dark">Temporary access is disabled</h2>
-        <p className="mt-2 text-sm text-desat-7">For now, connect your own Tesla and use the Fleet page to test controls.</p>
-      </section>
+      userId ? <SharePanel key={userId} userId={userId} vehicles={linked ? vehicles ?? [] : []} /> : null
     );
   }
 

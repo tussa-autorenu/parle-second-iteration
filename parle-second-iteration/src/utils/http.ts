@@ -15,6 +15,11 @@ export function fail(reply: FastifyReply, err: unknown) {
     });
   }
 
+  // Fastify rate-limit errors must remain 429, not a misleading internal error.
+  if (err && typeof err === "object" && "statusCode" in err && err.statusCode === 429) {
+    return reply.code(429).send({ok:false,error:{reason:"rate_limited",message:"Too many requests. Try again in a minute.",details:null}});
+  }
+
   // Request validation (zod) → clean 400 instead of a leaked 500.
   if (err instanceof ZodError) {
     return reply.code(400).send({

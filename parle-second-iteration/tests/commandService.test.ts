@@ -32,6 +32,20 @@ describe("one-shot command safety",()=>{
    await expect(runCommand(p)).rejects.toMatchObject({statusCode:409});
    expect(tesla.unlock).not.toHaveBeenCalled();
  });
+ it("dispatches an authorized guest drive exactly once after the authorization check",async()=>{
+   const check=vi.fn().mockResolvedValue(undefined);
+   tesla.enableDrive.mockResolvedValue({teslaStatus:200});
+   await expect(runCommand({...p,triggeredBy:"guest",command:"enable-drive",beforeDispatch:check})).resolves.toMatchObject({result:"SUCCESS"});
+   expect(check).toHaveBeenCalledTimes(1);
+   expect(check.mock.invocationCallOrder[0]).toBeLessThan(tesla.enableDrive.mock.invocationCallOrder[0]);
+   expect(tesla.enableDrive).toHaveBeenCalledTimes(1);
+ });
+ it("does not dispatch drive when a grant expires just before the control",async()=>{
+   const {ApiError}=await import("../src/utils/errors.js");
+   await expect(runCommand({...p,command:"enable-drive",beforeDispatch:async()=>{throw new ApiError(403,"access_denied","Expired")}})).rejects.toMatchObject({statusCode:403});
+   expect(tesla.enableDrive).not.toHaveBeenCalled();
+   expect(tesla.wake).not.toHaveBeenCalled();
+ });
  it("timeout is not retried; pending reservation remains",async()=>{
    tesla.unlock.mockRejectedValue(new Error("timeout"));
    await expect(runCommand(p)).rejects.toMatchObject({statusCode:409});

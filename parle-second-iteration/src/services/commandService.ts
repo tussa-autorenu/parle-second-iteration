@@ -8,7 +8,7 @@ const enums = {wake:"WAKE",unlock:"UNLOCK","enable-drive":"ENABLE_DRIVE",lock:"L
 const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 const uncertain=()=>new ApiError(409,"command_rejected","Command outcome is unconfirmed. Check the actual vehicle before issuing another command.");
 
-export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;command:CommandName;requestId:string;triggeredBy:string;tesla:TeslaApi}) {
+export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;command:CommandName;requestId:string;triggeredBy:string;tesla:TeslaApi; beforeDispatch?:()=>Promise<void>}) {
   const key={vehicleId:p.vehicleId,requestId:p.requestId,command:enums[p.command]};
   let reservation: {id:string};
   try {
@@ -20,9 +20,12 @@ export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;comma
     throw uncertain();
   }
   let status:number|null=null;
+  let dispatched=false;
+  const checkDispatch=async()=>{ await p.beforeDispatch?.(); dispatched=true; };
   try {
     const t=p.tesla,id=p.teslaVehicleId;
     if(p.command==="wake") {
+      await checkDispatch();
       status=(await t.wake(id)).teslaStatus;
     } else {
       let state:{onlineStatus:string};
@@ -32,6 +35,7 @@ export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;comma
         else throw error;
       }
       if(state.onlineStatus!=="AWAKE") {
+        await checkDispatch();
         await t.wake(id);
         const deadline=Date.now()+config.wakeTimeoutSeconds*1000;
         while(Date.now()<deadline) {
@@ -41,12 +45,14 @@ export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;comma
         }
       }
       if(state.onlineStatus!=="AWAKE") throw new ApiError(409,"asleep_timeout","Vehicle did not wake.");
+      await checkDispatch();
       switch(p.command) {
         case "lock": status=(await t.lock(id)).teslaStatus; break;
         case "unlock": status=(await t.unlock(id)).teslaStatus; break;
         case "enable-drive": status=(await t.enableDrive(id)).teslaStatus; break;
         case "ready-vehicle":
           await t.unlock(id);
+          await checkDispatch();
           status=(await t.enableDrive(id)).teslaStatus;
           break;
       }
@@ -54,6 +60,10 @@ export async function runCommand(p:{vehicleId:string;teslaVehicleId:string;comma
     await prisma.commandLog.update({where:{id:reservation.id},data:{result:"SUCCESS",teslaStatus:status}});
     return {replay:false,result:"SUCCESS",teslaStatus:status};
   } catch (error) {
+    if (!dispatched) {
+      await prisma.commandLog.update({where:{id:reservation.id},data:{result:"FAIL",errorReason:error instanceof ApiError?error.reason:"unknown"}}).catch(()=>undefined);
+      throw error;
+    }
     // An upstream timeout or partial ready flow may have taken effect. Never
     // replay it. Keep the reservation PENDING until a test admin reconciles it.
     const reason=error instanceof ApiError?error.reason:"unknown";
