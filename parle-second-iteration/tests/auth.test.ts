@@ -1,7 +1,7 @@
 import { describe,it,expect,vi,beforeAll,afterAll,beforeEach } from "vitest";
 import type { FastifyInstance } from "fastify";
 const mock=vi.hoisted(()=>({
- authGet:vi.fn(), ownerGet:vi.fn(), post:vi.fn(), clientCreate:vi.fn(), inventory:vi.fn(), token:vi.fn(),
+ authGet:vi.fn(), ownerGet:vi.fn(), companySharing:vi.fn(), post:vi.fn(), clientCreate:vi.fn(), inventory:vi.fn(), token:vi.fn(),
  sessionCreate:vi.fn(), sessionFind:vi.fn(), sessionDelete:vi.fn(), accountUpsert:vi.fn(),
  accountDelete:vi.fn(), accountFind:vi.fn(), shareCreate:vi.fn(), vehicleFind:vi.fn(), vehicleCreate:vi.fn(), logFind:vi.fn(), runCommand:vi.fn(),
 }));
@@ -17,6 +17,7 @@ vi.mock("../src/services/teslaAccountService.js",()=>({
  getUserAccessToken:mock.token,fetchUserVehicles:mock.inventory,getTeslaLinkStatus:vi.fn().mockResolvedValue({linked:false}),
 }));
 vi.mock("../src/services/commandService.js",()=>({runCommand:mock.runCommand}));
+vi.mock("../src/config/companyFleetSharing.js",()=>({allowsCompanyFleetSharing:mock.companySharing}));
 const A="a0b00000-0000-4000-8000-000000000001",B="a0b00000-0000-4000-8000-000000000002",C="a0b00000-0000-4000-8000-000000000003";
 const S="b0b00000-0000-4000-8000-000000000001",S2="b0b00000-0000-4000-8000-000000000002";
 const VIN="5YJ3E1EA0JF000001",OTHER="5YJ3E1EA0JF000002";
@@ -33,6 +34,7 @@ afterAll(async()=>{await app.close()});
 beforeEach(()=>{
  vi.clearAllMocks(); stateRows=new Map();
  mock.ownerGet.mockResolvedValue({status:200});
+ mock.companySharing.mockReturnValue(false);
  mock.authGet.mockImplementation(async(url,opts)=>{
    if (url.endsWith("/drivers")) return mock.ownerGet(url,opts);
    const t=opts.headers.Authorization.split(" ")[1];
@@ -159,33 +161,27 @@ describe("linked Tesla owner and authorized-driver routes",()=>{
    expect(mock.runCommand).not.toHaveBeenCalled();
    expect(mock.vehicleCreate).not.toHaveBeenCalled();
  });
- it("lets an explicitly approved fleet manager issue a drive-enabled code for the exact VIN",async()=>{
-   const {config}=await import("../src/config/env.js");
-   const {managerGrantKey}=await import("../src/config/fleetManagerGrants.js");
+ it("lets any Tesla-linked driver issue a code for a company-approved VIN, but not an unrelated VIN",async()=>{
    mock.ownerGet.mockResolvedValue({status:403});
-   config.fleetManagerGrants.add(managerGrantKey(B,VIN));
+   mock.companySharing.mockImplementation(vin=>vin===VIN);
    const payload={vehicleId:"123",guestEmail:"guest@example.com",minutes:60,allowDrive:true};
-   try {
-     const r=await app.inject({method:"POST",url:"/share/codes",headers:auth(B),payload});
+   for(const userId of [B,C]) {
+     const r=await app.inject({method:"POST",url:"/share/codes",headers:auth(userId),payload});
      expect(r.statusCode).toBe(201);
      expect(r.json().data).toMatchObject({vehicleId:"123",allowDrive:true});
-     expect(mock.shareCreate).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({ownerUserId:B,vehicleId:"123",vin:VIN})}));
-     expect(mock.ownerGet).not.toHaveBeenCalled();
-     // A different caller cannot inherit Ed's grant, including via a spoofed header.
-     expect((await app.inject({method:"POST",url:"/share/codes",headers:{...auth(C),"x-triggered-by":B},payload})).statusCode).toBe(403);
-     // The same manager cannot issue for an unapproved VIN.
-     expect((await app.inject({method:"POST",url:"/share/codes",headers:auth(B),payload:{...payload,vehicleId:"456"}})).statusCode).toBe(403);
-     expect(mock.shareCreate).toHaveBeenCalledTimes(1);
-     // Losing current Tesla access still denies delegation despite manager config.
-     mock.inventory.mockResolvedValueOnce([]);
-     expect((await app.inject({method:"POST",url:"/share/codes",headers:auth(B),payload})).statusCode).toBe(403);
-     expect(mock.shareCreate).toHaveBeenCalledTimes(1);
-     // This same authorization helper runs on redemption and every guest dispatch.
-     const {authorizeOwnerVehicleAction}=await import("../src/services/testVehicleAuthorization.js");
-     await expect(authorizeOwnerVehicleAction(B,"123","enable-drive")).resolves.toMatchObject({role:"fleet-manager",tokenUserId:B});
-     config.fleetManagerGrants.clear();
-     await expect(authorizeOwnerVehicleAction(B,"123","enable-drive")).rejects.toMatchObject({reason:"owner_verification_failed"});
-   } finally {config.fleetManagerGrants.clear();}
+     expect(mock.shareCreate).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({ownerUserId:userId,vehicleId:"123",vin:VIN})}));
+   }
+   expect(mock.ownerGet).not.toHaveBeenCalled();
+   expect((await app.inject({method:"POST",url:"/share/codes",headers:auth(B),payload:{...payload,vehicleId:"456"}})).statusCode).toBe(403);
+   // A logged-in user without live Tesla access cannot issue a company code.
+   mock.inventory.mockResolvedValueOnce([]);
+   expect((await app.inject({method:"POST",url:"/share/codes",headers:{...auth(C),"x-triggered-by":B},payload})).statusCode).toBe(403);
+   expect(mock.shareCreate).toHaveBeenCalledTimes(2);
+   // This same helper runs at redemption and before each guest dispatch.
+   const {authorizeOwnerVehicleAction}=await import("../src/services/testVehicleAuthorization.js");
+   await expect(authorizeOwnerVehicleAction(B,"123","enable-drive")).resolves.toMatchObject({role:"company-fleet",tokenUserId:B});
+   mock.companySharing.mockReturnValue(false);
+   await expect(authorizeOwnerVehicleAction(B,"123","enable-drive")).rejects.toMatchObject({reason:"owner_verification_failed"});
  });
  it("still requires owner proof to share a vehicle that a driver can control directly",async()=>{
    mock.ownerGet.mockResolvedValue({status:403});
